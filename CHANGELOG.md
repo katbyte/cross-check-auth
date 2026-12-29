@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0
+
+- **A plug-in's settings page is no longer open to strangers.** Emby and Jellyfin are passed it only from a signed-in address.
+- **`--strict` closes what few setups need:** forgotten passwords, Emby Connect, Quick Connect, pings and a browser's cross-site question.
+
 ## 0.1.1
 
 - **Emby's web app is no longer refused its chapter and backdrop pictures, or its browser icon.**

@@ -82,7 +82,7 @@ A refusal names nobody, since it goes back to whoever asked. It carries `X-Cross
 
 ## Which paths
 
-`cross-check-auth paths --kind emby` lists the few paths passed with no key, such as signing in. Every other path needs a key the server accepts. Send every request past cross-check-auth: [why](docs/proxies.md#send-every-request-not-a-list).
+`cross-check-auth paths --kind emby` lists the few paths passed with no key, such as signing in. Every other path needs a key the server accepts. `--strict` passes fewer still: [which](docs/settings.md#strict). Send every request past cross-check-auth: [why](docs/proxies.md#send-every-request-not-a-list).
 
 ## Settings
 
@@ -94,6 +94,7 @@ Each setting is a flag, an environment variable or a line in `~/.cross-check-aut
 | `--server` | `CROSS_CHECK_AUTH_SERVER` | | the server's own address, not the public one |
 | `--listen` | `CROSS_CHECK_AUTH_LISTEN` | `:8099` | where the proxy asks |
 | `--watch` | `CROSS_CHECK_AUTH_WATCH` | off | pass everything and log what would have been refused |
+| `--strict` | `CROSS_CHECK_AUTH_STRICT` | off | pass with no key only what no setup can do without |
 | `--remember` | `CROSS_CHECK_AUTH_REMEMBER` | `5m` | how long an accepted key passes without asking again |
 | `--remember-refused` | `CROSS_CHECK_AUTH_REMEMBER_REFUSED` | `30s` | the same for a refused key |
 | `--remember-name` | `CROSS_CHECK_AUTH_REMEMBER_NAME` | `1h` | how long an address keeps the name last signed in from it |

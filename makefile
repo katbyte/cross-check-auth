@@ -198,7 +198,8 @@ test-live: ## Run the live tests against the server named by CROSS_CHECK_AUTH_TE
 KINDS?=emby jellyfin
 
 # testacc runs the live tests against a throwaway server of its own: .scripts/testenv.sh starts one in Docker with one film, an
-# administrator and a viewer, and removes it afterwards
+# administrator and a viewer, and removes it afterwards. the suite runs twice against it, as the program is by default and then with
+# --strict, which CROSS_CHECK_AUTH_TEST_STRICT=true asks for
 testacc: ## Run the live tests against a throwaway server in Docker, for each kind
 	@for k in $(KINDS); do $(MAKE) --no-print-directory testacc-$$k || exit 1; done
 
@@ -211,7 +212,9 @@ testacc-%:
 		.scripts/testenv.sh up > "$$env"; \
 		. "$$env"; \
 		[ -n "$$CROSS_CHECK_AUTH_TEST_SERVER" ] && [ -n "$$CROSS_CHECK_AUTH_TEST_TOKEN" ] || { echo 'testenv.sh up named no server to test against, so the live tests would only have skipped'; exit 1; }; \
-		go test -tags acceptance -count=1 ./acceptance/ -timeout ${TEST_TIMEOUT} -v
+		go test -tags acceptance -count=1 ./acceptance/ -timeout ${TEST_TIMEOUT} -v; \
+		echo "==> live tests on $*, strict..."; \
+		CROSS_CHECK_AUTH_TEST_STRICT=true go test -tags acceptance -count=1 ./acceptance/ -timeout ${TEST_TIMEOUT} -v
 
 # coverage is written under .coverage (gitignored); the coverage workflow reads the total
 # from coverage.out and publishes it as the README badge. it is counted across packages, since

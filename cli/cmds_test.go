@@ -85,19 +85,43 @@ func TestPathsListsEveryPathWithItsReason(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		bypass, open, found := strings.Cut(printed, "Paths that carry no key by their nature.")
-		if !found {
-			t.Fatalf("the list of paths that need no key is not there:\n%s", printed)
+		bypass, rest, found := strings.Cut(printed, "Paths that carry no key by their nature.")
+		open, optional, also := strings.Cut(rest, "Paths a setup can do without.")
+		if !found || !also {
+			t.Fatalf("the lists are not all there:\n%s", printed)
 		}
 
 		for _, p := range kind.Rules() {
 			part := open
-			if p.Pass == plugins.Bypass {
+			switch {
+			case p.Pass == plugins.Bypass:
 				part = bypass
+			case p.Optional:
+				part = optional
 			}
 
 			if !strings.Contains(part, "  "+p.Path+"\n") || !strings.Contains(part, p.Why) {
 				t.Errorf("%s is not in its list with its reason:\n%s", p.Path, printed)
+			}
+
+			if len(p.Except) > 0 && !strings.Contains(part, "  but not "+strings.Join(p.Except, ", ")+"\n") {
+				t.Errorf("%s is listed without what it leaves out:\n%s", p.Path, printed)
+			}
+		}
+
+		// strict, it lists what is passed then: nothing a setup can do without
+		strict, err := run(t, "paths", "--kind", name, "--strict")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if strings.Contains(strict, "Paths a setup can do without.") {
+			t.Errorf("--strict still lists what it closes:\n%s", strict)
+		}
+
+		for _, p := range kind.Rules() {
+			if listed := strings.Contains(strict, "  "+p.Path+"\n"); listed == p.Optional {
+				t.Errorf("--strict: %s listed %v, optional %v:\n%s", p.Path, listed, p.Optional, strict)
 			}
 		}
 	}
@@ -133,6 +157,12 @@ func TestTheDocsListEveryPath(t *testing.T) {
 			}
 			if !strings.Contains(string(docs), p.Why) {
 				t.Errorf("lib/plugins/%s/README.md does not give the reason for %s: %s", name, p.Path, p.Why)
+			}
+
+			for _, e := range p.Except {
+				if !strings.Contains(string(docs), "`"+e+"`") {
+					t.Errorf("lib/plugins/%s/README.md does not say %s leaves out %s", name, p.Path, e)
+				}
 			}
 		}
 	}
@@ -277,6 +307,51 @@ func TestServeAnswersAProxy(t *testing.T) {
 	}
 	if strings.Contains(printed.String(), alice) {
 		t.Error("a key is on standard output")
+	}
+}
+
+// Strict, the same program refuses what a setup can do without and still lets a viewer sign in. Without it those are passed.
+//
+//nolint:paralleltest // alone sets the process's environment
+func TestServeStrictClosesWhatASetupCanDoWithout(t *testing.T) {
+	alone(t)
+
+	for _, strict := range []bool{false, true} {
+		s := embytest.New(t)
+
+		var more []string
+		if strict {
+			more = []string{"--strict"}
+		}
+
+		at, _ := serving(t, s, more...)
+
+		want := http.StatusOK
+		if strict {
+			want = http.StatusUnauthorized
+		}
+
+		for _, c := range []struct{ method, path string }{
+			{"POST", "/emby/Users/ForgotPassword"},
+			{"POST", "/emby/Users/ForgotPassword/Pin"},
+			{"GET", "/emby/Connect/Exchange"},
+			{"GET", "/emby/System/Ping"},
+			{"OPTIONS", "/emby/Items"},
+		} {
+			if got := asked(t, at, c.method, c.path); got.status != want {
+				t.Errorf("strict %v: %s %s with no key: %d, want %d", strict, c.method, c.path, got.status, want)
+			}
+		}
+
+		for _, c := range []struct{ method, path string }{
+			{"POST", "/emby/Users/AuthenticateByName"},
+			{"GET", "/web/index.html"},
+			{"GET", "/emby/System/Info/Public"},
+		} {
+			if got := asked(t, at, c.method, c.path); got.status != http.StatusOK {
+				t.Errorf("strict %v: %s %s with no key: %d, want 200 either way", strict, c.method, c.path, got.status)
+			}
+		}
 	}
 }
 

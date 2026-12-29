@@ -25,6 +25,8 @@ type Options struct {
 	Log httpc.Logger
 	// Base sends the requests in a test; nil is the usual transport.
 	Base http.RoundTripper
+	// Strict leaves out the rules marked Optional, so only what no setup can do without is passed with no key.
+	Strict bool
 }
 
 // Plugin is one kind of server.

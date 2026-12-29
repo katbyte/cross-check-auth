@@ -76,7 +76,7 @@ func TestDefaults(t *testing.T) {
 		t.Errorf("defaults = %s, remembering %s, %s and %s, bypassing for %s, waiting %s, %d tries; want :8099, 5m, 30s, 1h, 10m, 5s and 10", f.Listen, f.Remember, f.RememberRefused, f.RememberName, f.BypassFor, f.Timeout, f.Tries)
 	}
 
-	if f.Watch || f.PassWhenUnreachable || f.Plain.Allow || len(f.Plain.For) != 0 || len(f.TrustedProxies) != 0 || f.Kind != "" || f.Server != "" {
+	if f.Watch || f.Strict || f.PassWhenUnreachable || f.Plain.Allow || len(f.Plain.For) != 0 || len(f.TrustedProxies) != 0 || f.Kind != "" || f.Server != "" {
 		t.Errorf("something is passed, allowed, trusted or named with nothing given: %+v", f)
 	}
 }
@@ -86,8 +86,8 @@ func TestDefaults(t *testing.T) {
 func TestEverySettingIsReadFromAFlagTheEnvironmentAndTheHomeFile(t *testing.T) {
 	t.Parallel()
 
-	given := map[string]string{"kind": "emby", "server": "http://emby:8096", "listen": "127.0.0.1:9000", "watch": "true", "pass-when-unreachable": "true", "remember": "10m", "remember-refused": "1m", "remember-name": "2h", "bypass-for": "3m", "bypass-grace": "1m", "state": "/var/lib/cross-check-auth/state.json", "timeout": "3s", "tries": "25", "trusted-proxies": "10.0.0.0/8,192.0.2.7", "allow-http": "true", "allow-http-for": "emby:8096"}
-	want := FlagData{Kind: "emby", Server: "http://emby:8096", Listen: "127.0.0.1:9000", Watch: true, PassWhenUnreachable: true, Remember: 10 * time.Minute, RememberRefused: time.Minute, RememberName: 2 * time.Hour, BypassFor: 3 * time.Minute, BypassGrace: time.Minute, State: "/var/lib/cross-check-auth/state.json", Timeout: 3 * time.Second, Tries: 25, TrustedProxies: []string{"10.0.0.0/8", "192.0.2.7"}, Plain: settings.PlainHTTP{Server: "the server", Secret: "each user's key", Allow: true, For: []string{"emby:8096"}}} //nolint:gosec // G101: words for the help, not a credential
+	given := map[string]string{"kind": "emby", "server": "http://emby:8096", "listen": "127.0.0.1:9000", "watch": "true", "strict": "true", "pass-when-unreachable": "true", "remember": "10m", "remember-refused": "1m", "remember-name": "2h", "bypass-for": "3m", "bypass-grace": "1m", "state": "/var/lib/cross-check-auth/state.json", "timeout": "3s", "tries": "25", "trusted-proxies": "10.0.0.0/8,192.0.2.7", "allow-http": "true", "allow-http-for": "emby:8096"}
+	want := FlagData{Kind: "emby", Server: "http://emby:8096", Listen: "127.0.0.1:9000", Watch: true, Strict: true, PassWhenUnreachable: true, Remember: 10 * time.Minute, RememberRefused: time.Minute, RememberName: 2 * time.Hour, BypassFor: 3 * time.Minute, BypassGrace: time.Minute, State: "/var/lib/cross-check-auth/state.json", Timeout: 3 * time.Second, Tries: 25, TrustedProxies: []string{"10.0.0.0/8", "192.0.2.7"}, Plain: settings.PlainHTTP{Server: "the server", Secret: "each user's key", Allow: true, For: []string{"emby:8096"}}} //nolint:gosec // G101: words for the help, not a credential
 
 	// a setting added to the program and not here would go untested; --config and --log are go-kt's own, and tested there
 	root := &cobra.Command{Use: testUse}

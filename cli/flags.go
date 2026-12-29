@@ -42,6 +42,7 @@ type FlagData struct {
 	Server              string
 	Listen              string
 	Watch               bool
+	Strict              bool
 	PassWhenUnreachable bool
 	Remember            time.Duration
 	RememberRefused     time.Duration
@@ -67,6 +68,7 @@ func configureFlags(root *cobra.Command, from settings.From) (f *FlagData, load 
 	pflags.StringVar(&f.Server, "server", "", "the server's own address, e.g. http://emby:8096, where keys are tried: not the public address, which would send each question back through the proxy")
 	pflags.StringVar(&f.Listen, "listen", defaultListen, "answer the proxy on this address; keep it where only the proxy can reach it")
 	pflags.BoolVar(&f.Watch, "watch", false, "pass every request, and log what would have been refused: for seeing what a rule would break before it is enforced")
+	pflags.BoolVar(&f.Strict, "strict", false, "pass with no key only what no setup can do without: other ways to sign in, a forgotten password, a monitor's ping and a browser's question from another site then need a key")
 	pflags.BoolVar(&f.PassWhenUnreachable, "pass-when-unreachable", false, "pass a request whose key cannot be judged because the server cannot be asked; unset, it is refused")
 	pflags.DurationVar(&f.Remember, "remember", answers.DefaultRemember, "how long an accepted key is passed without asking the server again, so how long a key taken away keeps working")
 	pflags.DurationVar(&f.RememberRefused, "remember-refused", answers.DefaultRememberRefused, "how long a refused key is refused without asking the server again")
@@ -97,7 +99,7 @@ func (f *FlagData) listing() (plugins.Plugin, error) {
 
 // made is the plug-in the settings name, for a server. What is sent to the server is traced to the process's log at --log trace, every key blanked.
 func (f *FlagData) made(server *url.URL) plugins.Plugin {
-	return plugged[strings.ToLower(f.Kind)](plugins.Options{Server: server, Timeout: f.Timeout, Log: clog.Log})
+	return plugged[strings.ToLower(f.Kind)](plugins.Options{Server: server, Timeout: f.Timeout, Log: clog.Log, Strict: f.Strict})
 }
 
 // kind is the kind the settings name, pointed at the server they name. A setting left out or that cannot be right is a mistake said now, naming

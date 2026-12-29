@@ -21,7 +21,7 @@ The subtitle paths above, and pictures handed out by an item's id, are discussed
 
 ## Paths passed from a signed-in address
 
-An app asks for these with no key while it is in use. They are passed without one only from an address a key was accepted from in the last ten minutes (`--bypass-for`), and logged as `bypassed`. From anywhere else they need a key. Each is listed only once a real app was seen to ask for it bare.
+An app asks for these with no key while it is in use. They are passed without one only from an address a key was accepted from in the last ten minutes (`--bypass-for`), and logged as `bypassed`. From anywhere else they need a key.
 
 **An app's player asks for each piece of the stream it is playing with no key.**
 
@@ -32,6 +32,12 @@ An app asks for these with no key while it is in use. They are passed without on
 - `/Items/{Id}/Images/{Type}` (GET, HEAD)
 - `/Items/{Id}/Images/{Type}/{Index}` (GET, HEAD)
 
+**The web app asks for a plug-in's settings page with no key.**
+
+- `/web/ConfigurationPage` (GET, HEAD)
+
+Emby sends a plug-in's settings page to anyone, which tells a stranger which plug-ins are installed. From a signed-in address it is passed, since the web app asks for it with no key.
+
 ## Paths that need no key
 
 Passed without one, and only when written plainly: any other spelling needs a key.
@@ -39,7 +45,7 @@ Passed without one, and only when written plainly: any other spelling needs a ke
 **The web app's own files, which a browser loads before anyone has signed in.**
 
 - `/` (GET, HEAD)
-- `/web/*` (GET, HEAD)
+- `/web/*` (GET, HEAD), but not `/web/ConfigurationPage` or `/web/ConfigurationPages`
 
 **The icon a browser asks for by itself, to show beside the page's name.**
 
@@ -48,15 +54,21 @@ Passed without one, and only when written plainly: any other spelling needs a ke
 **An app asks this before sign-in, to find the server and draw its sign-in screen.**
 
 - `/System/Info/Public` (GET, HEAD)
-- `/System/Ping` (GET, HEAD)
 - `/Users/Public` (GET, HEAD)
 - `/Branding/Configuration` (GET, HEAD)
 - `/Branding/Css` (GET, HEAD)
 - `/Branding/Css.css` (GET, HEAD)
 
-**Signing in, and asking for a forgotten password: the caller has no key yet.**
+**Signing in: the caller has no key yet.**
 
 - `/Users/AuthenticateByName` (POST)
+
+## Paths `--strict` closes
+
+Passed with no key unless `--strict` is set. Turn it on if nobody outside uses these: each then needs a key, which its caller does not have.
+
+**Asking for a forgotten password: the caller has no key yet.**
+
 - `/Users/ForgotPassword` (POST)
 - `/Users/ForgotPassword/Pin` (POST)
 
@@ -64,11 +76,13 @@ Passed without one, and only when written plainly: any other spelling needs a ke
 
 - `/Connect/Exchange` (GET, HEAD)
 
+**Whether the server is there, as a monitor asks it.**
+
+- `/System/Ping` (GET, HEAD)
+
 **A browser asks this before a request from another site's page, and never puts a key on it.**
 
 - `/*` (OPTIONS)
-
-Everything else needs a key.
 
 ## Where a key is looked for
 

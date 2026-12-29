@@ -24,6 +24,12 @@ Nearly every request is answered from memory, by a hash of the key. The key itse
 - **`--bypass-grace`** is for a restart. Started with nobody remembered, it passes those same paths with no key from any address for this long, so an app already mid-stream is not cut off. Everything else still needs a key. `0` turns it off.
 - **`--state`** is a file that keeps who is signed in at each address across restarts, so there is nothing to relearn and no grace. It holds addresses and names, never keys, and only its owner can read it. What it holds ages out as it would have. The container image keeps one in `/var/lib/cross-check-auth`, a volume, so it lasts across a new container.
 
+## Strict
+
+Some paths are passed with no key because some setups need them: a second way to sign in such as Emby Connect or Quick Connect, asking for a forgotten password, a monitor's ping, and the question a browser asks for a web app hosted on another site.
+
+`--strict` closes them, so each needs a key. Turn it on when people sign in with a name and password only. `cross-check-auth paths --kind emby` lists which paths those are, and with `--strict` what is still passed.
+
 ## A server that cannot be asked
 
 A key that cannot be judged is refused with a 503, which does not tell an app its key is bad. A key already in memory still passes. `--pass-when-unreachable` passes instead, which leaves the unchecked paths open for as long as the server is slow.

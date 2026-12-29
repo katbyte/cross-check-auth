@@ -48,7 +48,8 @@ jobs:
 
       # make owns the container's life, so CI runs exactly what a developer runs. The server is
       # given no way out to the internet, so this needs no network beyond its image.
-      - name: Run the live suite
+      # twice against the one server: as the program is by default, then with --strict
+      - name: Run the live suite, default and strict
         run: make testacc-${{ matrix.kind }}
 
       - name: Tear down

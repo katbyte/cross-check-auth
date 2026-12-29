@@ -60,7 +60,8 @@ Complete documentation is available at https://github.com/katbyte/cross-check-au
 		Short: "List the paths of a kind of server that are passed with no key",
 		Long: `Lists, for the kind of server --kind names, the paths cross-check-auth passes with no key:
 those that carry none by their nature, such as signing in, and those an app asks for with no key
-while it is in use. Each comes with why. Every other path needs a key the server accepts.`,
+while it is in use. Each comes with why. Every other path needs a key the server accepts.
+With --strict it lists what is passed then: the paths a setup can do without are left out.`,
 		Args:          cobra.NoArgs,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -85,8 +86,8 @@ while it is in use. Each comes with why. Every other path needs a key the server
 	return root
 }
 
-// listed is a kind's paths as the paths command prints them: those an app in use asks for bare, then those that need no key, each under its
-// reason. A list with nothing in it is left out.
+// listed is a kind's paths as the paths command prints them: those an app in use asks for bare, those that need no key, then those --strict
+// closes, each under its reason. A list with nothing in it is left out.
 func listed(kind plugins.Plugin) string {
 	var out strings.Builder
 
@@ -101,7 +102,8 @@ func listed(kind plugins.Plugin) string {
 		holds func(plugins.Rule) bool
 	}{
 		{"Paths an app asks for with no key while it is in use. cross-check-auth passes these without one only from an address a key was accepted from a little while before:", func(p plugins.Rule) bool { return p.Pass == plugins.Bypass }},
-		{"Paths that carry no key by their nature. cross-check-auth passes these without one:", func(p plugins.Rule) bool { return p.Pass == plugins.Open }},
+		{"Paths that carry no key by their nature. cross-check-auth passes these without one:", func(p plugins.Rule) bool { return p.Pass == plugins.Open && !p.Optional }},
+		{"Paths a setup can do without. cross-check-auth passes these with no key unless --strict is set:", func(p plugins.Rule) bool { return p.Pass == plugins.Open && p.Optional }},
 	} {
 		if !slices.ContainsFunc(kind.Rules(), part.holds) {
 			continue
@@ -123,6 +125,10 @@ func listed(kind plugins.Plugin) string {
 				methods = strings.Join(p.Methods, ", ")
 			}
 			fmt.Fprintf(&out, "    %-*s  %s\n", width, methods, p.Path)
+
+			if len(p.Except) > 0 {
+				fmt.Fprintf(&out, "    %-*s  but not %s\n", width, "", strings.Join(p.Except, ", "))
+			}
 		}
 		out.WriteString("\n")
 	}

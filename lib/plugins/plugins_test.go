@@ -108,6 +108,66 @@ func TestPlain(t *testing.T) {
 	}
 }
 
+// Strict keeps only the rules no setup can do without, and leaves the list it was given alone.
+func TestKept(t *testing.T) {
+	t.Parallel()
+
+	rules := []plugins.Rule{
+		{Path: "/sign-in", Pass: plugins.Open, Why: "needed"},
+		{Path: "/forgot", Pass: plugins.Open, Optional: true, Why: "optional"},
+		{Path: "/piece", Pass: plugins.Bypass, Why: "needed"},
+	}
+
+	if got := plugins.Kept(rules, false); len(got) != 3 {
+		t.Errorf("not strict: %d rules kept, want all 3", len(got))
+	}
+
+	got := plugins.Kept(rules, true)
+	if len(got) != 2 || got[0].Path != "/sign-in" || got[1].Path != "/piece" {
+		t.Errorf("strict kept %+v, want the two that are not optional", got)
+	}
+	if len(rules) != 3 || rules[1].Path != "/forgot" {
+		t.Errorf("the list given was changed: %+v", rules)
+	}
+}
+
+// A rule leaves out the paths it names as exceptions. One of them comes under a rule of its own when there is one, and under none otherwise.
+func TestARuleLeavesOutItsExceptions(t *testing.T) {
+	t.Parallel()
+
+	table := plugins.NewTable(
+		plugins.Rule{Methods: []string{"GET"}, Path: "/web/*", Except: []string{"/web/Page", "/web/Pages", "/web/private/*"}, Pass: plugins.Open, Why: "files"},
+		plugins.Rule{Methods: []string{"GET"}, Path: "/web/Page", Pass: plugins.Bypass, Why: "page"},
+	)
+
+	for _, c := range []struct{ path, want string }{
+		{"/web/index.html", "files"},
+		{"/web/pagesmore", "files"},
+		{"/web/page/more", "files"},
+		{"/web/page", "page"},
+		{"/web/pages", ""},
+		{"/web/private/notes.txt", ""},
+		{"/web/private/a/b", ""},
+	} {
+		if got, _ := table.Match("GET", c.path); got.Why != c.want {
+			t.Errorf("%s comes under %q, want %q", c.path, got.Why, c.want)
+		}
+	}
+}
+
+// An exception is written like any path, so one that does not start with a / is a mistake in the program.
+func TestAnExceptionIsWrittenLikeAPath(t *testing.T) {
+	t.Parallel()
+
+	defer func() {
+		if recover() == nil {
+			t.Error("an exception that does not start with a / was taken")
+		}
+	}()
+
+	plugins.NewTable(plugins.Rule{Path: "/web/*", Except: []string{"web/Page"}, Pass: plugins.Open, Why: "files"})
+}
+
 // A path that does not say whether it is open or a bypass would change nothing, so it is a mistake to list one.
 func TestAPathSaysWhetherItIsOpenOrABypass(t *testing.T) {
 	t.Parallel()

@@ -91,8 +91,10 @@ func TestThroughTheProxyTheOpenPathsNeedNoKey(t *testing.T) {
 		t.Errorf("the server's name and version: %d %q (%v)", got.status, got.body, err)
 	}
 
-	if got := ask(t, proxy, http.MethodOptions, as(t).api+"/Items", "Origin", "https://app.example.net", "Access-Control-Request-Method", "GET"); got.status >= http.StatusMultipleChoices {
-		t.Errorf("a browser's question before a request: %d, want it answered", got.status)
+	// a setup can do without this one, so strict it needs a key
+	got = ask(t, proxy, http.MethodOptions, as(t).api+"/Items", "Origin", "https://app.example.net", "Access-Control-Request-Method", "GET")
+	if answered := got.status < http.StatusMultipleChoices; answered == strict {
+		t.Errorf("a browser's question before a request, strict %v: %d", strict, got.status)
 	}
 
 	if got := ask(t, proxy, http.MethodGet, "/"); got.status >= http.StatusBadRequest {
@@ -329,6 +331,66 @@ func TestAnAppInUseIsPassedWithoutItsKey(t *testing.T) {
 	}
 	if len(after) == 0 || after[len(after)-1].OriginStatus == 0 || after[len(after)-1].User != viewer || after[len(after)-1].From != "memory" {
 		t.Errorf("the access log after signing in: %+v, want a request the server answered, put down to %s from memory", after, viewer)
+	}
+}
+
+// What a setup can do without is passed with no key unless the program is strict, and then refused. Either way a viewer can still sign in
+// through the proxy, which the rest of the suite shows by running both ways.
+func TestStrictClosesWhatASetupCanDoWithout(t *testing.T) {
+	live(t)
+	g := gate(t)
+
+	for _, o := range as(t).optional {
+		method, path := o[0], o[1]
+		// an address no other test asks for, so the line found is this one's
+		address := path + "?asked=optional"
+
+		got := ask(t, proxy, method, address)
+
+		// the program writes its decision a moment after it answers
+		var line string
+		for range 50 {
+			for each := range strings.SplitSeq(g.decisions.String(), "\n") {
+				if strings.Contains(each, "method="+method) && strings.Contains(each, "path="+path+" ") {
+					line = each
+				}
+			}
+			if line != "" {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+
+		switch {
+		case strict && (got.status != http.StatusUnauthorized || !strings.Contains(line, "msg=refuse") || !strings.Contains(line, `why="no key"`)):
+			t.Errorf("strict, %s %s with no key: %d and %q, want it refused for having no key", method, path, got.status, line)
+		case !strict && (!strings.Contains(line, "msg=pass") || !strings.Contains(line, `why="open path"`)):
+			t.Errorf("not strict, %s %s with no key: %d and %q, want it passed as an open path", method, path, got.status, line)
+		}
+	}
+
+	if key := signIn(t, proxy, viewer, "acceptance-strict"); key == "" {
+		t.Error("signing in through the proxy gave no key")
+	}
+}
+
+// A plug-in's settings page lives in the web app's folder, and the server hands it to anyone. Through the proxy a stranger is refused it, while
+// the web app's own files stay open, since nobody could sign in without them.
+func TestAPlugInPageIsNotForStrangers(t *testing.T) {
+	live(t)
+	// no grace after starting, which would pass the stranger too
+	gate(t, "--bypass-grace", "0")
+
+	page := as(t).api + "/web/ConfigurationPage?name=no-plug-in-by-this-name"
+
+	if got := ask(t, server, http.MethodGet, page); got.status == http.StatusUnauthorized {
+		t.Errorf("%s asked of the server itself with no key: %d. If the server now checks this path, say so in the plug-in's README", page, got.status)
+	}
+	if got := ask(t, proxy, http.MethodGet, page); got.status != http.StatusUnauthorized {
+		t.Errorf("%s through the proxy with no key, before anyone signed in: %d, want 401", page, got.status)
+	}
+	if got := ask(t, proxy, http.MethodGet, as(t).api+"/web/index.html"); got.status != http.StatusOK {
+		t.Errorf("the web app's front page through the proxy with no key: %d, want 200", got.status)
 	}
 }
 

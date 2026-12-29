@@ -374,6 +374,75 @@ func TestOpenPathsAreFound(t *testing.T) {
 	}
 }
 
+// A plug-in's settings page is a bypass, for fetching only, and the list of them is not listed at all: neither is one of the web app's files.
+func TestBypassPathsAreFound(t *testing.T) {
+	t.Parallel()
+
+	plain := jellyfin.New(jellyfin.Options{Server: must(url.Parse("http://jellyfin:8096"))})
+	based := jellyfin.New(jellyfin.Options{Server: must(url.Parse("http://jellyfin:8096/media"))})
+
+	for _, c := range []struct {
+		kind         *jellyfin.Jellyfin
+		method, path string
+		bypass       bool
+	}{
+		{plain, "GET", "/web/ConfigurationPage", true},
+		{plain, "HEAD", "/WEB/configurationpage", true},
+		{based, "GET", "/media/web/ConfigurationPage", true},
+		{plain, "POST", "/web/ConfigurationPage", false},
+		{plain, "GET", "/web/ConfigurationPages", false},
+		{based, "GET", "/media/web/configurationpages", false},
+	} {
+		rule, listed := c.kind.Rule(request(c.method, c.path))
+		if listed != c.bypass || (rule.Pass == plugins.Bypass) != c.bypass {
+			t.Errorf("%s %s: listed %v as %q; want bypass %v and never open", c.method, c.path, listed, rule.Pass, c.bypass)
+		}
+	}
+}
+
+// Strict, the paths a setup can do without are not listed, so they need a key. What nobody can sign in without stays as it was.
+func TestStrictLeavesOutWhatASetupCanDoWithout(t *testing.T) {
+	t.Parallel()
+
+	at := must(url.Parse("http://jellyfin:8096"))
+	loose, strict := jellyfin.New(jellyfin.Options{Server: at}), jellyfin.New(jellyfin.Options{Server: at, Strict: true})
+
+	for _, c := range []struct {
+		method, path string
+		optional     bool
+	}{
+		{"POST", "/Users/ForgotPassword", true},
+		{"POST", "/Users/ForgotPassword/Pin", true},
+		{"POST", "/QuickConnect/Initiate", true},
+		{"GET", "/QuickConnect/Connect", true},
+		{"POST", "/Users/AuthenticateWithQuickConnect", true},
+		{"GET", "/System/Ping", true},
+		{"POST", "/System/Ping", true},
+		{"GET", "/health", true},
+		{"OPTIONS", "/Items/714a/PlaybackInfo", true},
+		{"POST", "/Users/AuthenticateByName", false},
+		{"GET", "/web/index.html", false},
+		{"GET", "/System/Info/Public", false},
+		{"GET", "/Users/Public", false},
+		{"GET", "/Branding/Splashscreen", false},
+		{"GET", "/QuickConnect/Enabled", false},
+		{"GET", "/web/ConfigurationPage", false},
+	} {
+		if _, listed := loose.Rule(request(c.method, c.path)); !listed {
+			t.Errorf("not strict: %s %s is not listed", c.method, c.path)
+		}
+		if _, listed := strict.Rule(request(c.method, c.path)); listed == c.optional {
+			t.Errorf("strict: %s %s listed %v, want %v", c.method, c.path, listed, !c.optional)
+		}
+	}
+
+	for _, r := range strict.Rules() {
+		if r.Optional {
+			t.Errorf("strict still holds the optional %s", r.Path)
+		}
+	}
+}
+
 // Nothing is listed that should need a key: the rest of the API, an open path asked for with another method, and above all an open path written
 // any way but the plain one, since Jellyfin reads several spellings of a path as the same place and some of them lead out of it.
 func TestNothingElseIsListed(t *testing.T) {

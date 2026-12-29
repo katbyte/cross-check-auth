@@ -33,6 +33,9 @@ var (
 	proxyContainer = os.Getenv("CROSS_CHECK_AUTH_TEST_PROXY_CONTAINER")
 )
 
+// strict runs every test with --strict, so the whole suite is run both ways: make testacc does one after the other.
+var strict = os.Getenv("CROSS_CHECK_AUTH_TEST_STRICT") == "true"
+
 // madeUp is a key shaped like a real one that no server gave out.
 const madeUp = "0123456789abcdef0123456789abcdef"
 
@@ -46,11 +49,13 @@ type served struct {
 	signIn, scheme string
 	// bypass is a path an app in use asks for with no key, for a kind that lists one
 	bypass string
+	// optional is what a setup can do without, which --strict closes: a method and a path, one for each reason the kind gives
+	optional [][2]string
 }
 
 var kindsServed = map[string]served{
-	"emby":     {api: "/emby", param: "api_key", header: "X-Emby-Token", signIn: "X-Emby-Authorization", scheme: "Emby", bypass: "/emby/videos/1/hls1/main/0.ts"}, //nolint:gosec // G101: where a key goes, not a key
-	"jellyfin": {param: "ApiKey", header: "Authorization", before: `MediaBrowser Token="`, after: `"`, signIn: "Authorization", scheme: "MediaBrowser"},
+	"emby":     {api: "/emby", param: "api_key", header: "X-Emby-Token", signIn: "X-Emby-Authorization", scheme: "Emby", bypass: "/emby/videos/1/hls1/main/0.ts", optional: [][2]string{{"POST", "/emby/Users/ForgotPassword"}, {"GET", "/emby/Connect/Exchange"}, {"GET", "/emby/System/Ping"}, {"OPTIONS", "/emby/Items"}}},                             //nolint:gosec // G101: where a key goes, not a key
+	"jellyfin": {param: "ApiKey", header: "Authorization", before: `MediaBrowser Token="`, after: `"`, signIn: "Authorization", scheme: "MediaBrowser", bypass: "/web/ConfigurationPage", optional: [][2]string{{"POST", "/Users/ForgotPassword"}, {"GET", "/QuickConnect/Connect"}, {"GET", "/System/Ping"}, {"GET", "/health"}, {"OPTIONS", "/Items"}}}, //nolint:gosec // G101: where a key goes, not a key
 }
 
 // as is how the server under test is asked.
@@ -121,7 +126,12 @@ func gate(t *testing.T, settings ...string) *running {
 
 	r := &running{decisions: &buffer{}, log: &buffer{}}
 
-	args := append([]string{"serve", "--kind", kind, "--server", server, "--listen", listen, "--log", "info"}, settings...)
+	args := []string{"serve", "--kind", kind, "--server", server, "--listen", listen, "--log", "info"}
+	if strict {
+		args = append(args, "--strict")
+	}
+
+	args = append(args, settings...)
 	cmd := exec.CommandContext(t.Context(), program, args...) //nolint:gosec // G204: the program under test, with the settings a test gives it
 	cmd.Stdout, cmd.Stderr = r.decisions, r.log
 	// nothing of whoever runs the suite reaches the program: no settings file of theirs, and no variable

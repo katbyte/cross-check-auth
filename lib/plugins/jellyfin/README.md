@@ -25,6 +25,16 @@ Examples, as measured. cross-check-auth holds no list of them: sent every reques
 
 Jellyfin reads a path in any case, and with `.`, `..` and percent-encoding in it. A route that matches only the spelling above is walked around. [Send every request past it](../../../docs/proxies.md#send-every-request-not-a-list) and that stops mattering.
 
+## Paths passed from a signed-in address
+
+An app asks for these with no key while it is in use. They are passed without one only from an address a key was accepted from in the last ten minutes (`--bypass-for`), and logged as `bypassed`. From anywhere else they need a key.
+
+**A plug-in's settings page, which the web app may ask for with no key.**
+
+- `/web/ConfigurationPage` (GET, HEAD)
+
+Jellyfin sends a plug-in's settings page to anyone, which tells a stranger which plug-ins are installed. How its web app asks for it is not measured, so it is passed from a signed-in address and not closed.
+
 ## Paths that need no key
 
 Passed without one, and only when written plainly: any other spelling needs a key.
@@ -32,12 +42,11 @@ Passed without one, and only when written plainly: any other spelling needs a ke
 **The web app's own files, which a browser loads before anyone has signed in.**
 
 - `/` (GET, HEAD)
-- `/web/*` (GET, HEAD)
+- `/web/*` (GET, HEAD), but not `/web/ConfigurationPage` or `/web/ConfigurationPages`
 
 **An app asks this before sign-in, to find the server and draw its sign-in screen.**
 
 - `/System/Info/Public` (GET, HEAD)
-- `/System/Ping` (GET, HEAD, POST)
 - `/Users/Public` (GET, HEAD)
 - `/Branding/Configuration` (GET, HEAD)
 - `/Branding/Css` (GET, HEAD)
@@ -45,24 +54,33 @@ Passed without one, and only when written plainly: any other spelling needs a ke
 - `/Branding/Splashscreen` (GET, HEAD)
 - `/QuickConnect/Enabled` (GET, HEAD)
 
-**Signing in, with a password or Quick Connect, and asking for a forgotten password: the caller has no key yet.**
+**Signing in: the caller has no key yet.**
 
 - `/Users/AuthenticateByName` (POST)
-- `/Users/AuthenticateWithQuickConnect` (POST)
-- `/QuickConnect/Initiate` (POST)
-- `/QuickConnect/Connect` (GET, HEAD)
+
+## Paths `--strict` closes
+
+Passed with no key unless `--strict` is set. Turn it on if nobody outside uses these: each then needs a key, which its caller does not have.
+
+**Asking for a forgotten password: the caller has no key yet.**
+
 - `/Users/ForgotPassword` (POST)
 - `/Users/ForgotPassword/Pin` (POST)
 
-**Whether the server is up, as a monitor asks it. The answer is one word.**
+**Signing in with Quick Connect: the caller has no key yet.**
 
+- `/QuickConnect/Initiate` (POST)
+- `/QuickConnect/Connect` (GET, HEAD)
+- `/Users/AuthenticateWithQuickConnect` (POST)
+
+**Whether the server is there, as a monitor asks it.**
+
+- `/System/Ping` (GET, HEAD, POST)
 - `/health` (GET, HEAD)
 
 **A browser asks this before a request from another site's page, and never puts a key on it.**
 
 - `/*` (OPTIONS)
-
-Everything else needs a key.
 
 ## Where a key is looked for
 

@@ -37,56 +37,85 @@ type Rule struct {
 	// Path is the path as the server's own documentation writes it, /Videos/{Id}/hls1/{PlaylistId}/{SegmentId}.{SegmentContainer}. Each {Name}
 	// stands for part of one segment, and a closing /* for everything below.
 	Path string
+	// Except is paths under Path the rule does not cover, written the same way. Each needs a key like any path not listed, unless a rule of its own
+	// lists it.
+	Except []string
 	// Pass is who it is passed for: Open or Bypass.
 	Pass Pass
+	// Optional is a rule a setup can do without: another way to sign in, a forgotten password, a monitor's question. A strict plug-in leaves it
+	// out, so its path needs a key.
+	Optional bool
 	// Why says so in a sentence.
 	Why string
+}
+
+// Kept is the rules a plug-in goes by: all of them, or when strict only those no setup can do without.
+func Kept(rules []Rule, strict bool) []Rule {
+	if !strict {
+		return rules
+	}
+
+	return slices.DeleteFunc(slices.Clone(rules), func(r Rule) bool { return r.Optional })
 }
 
 // Table finds the rule a request comes under.
 type Table struct {
 	rules    []Rule
 	patterns []*regexp.Regexp
+	// except is, for each rule, the paths under it that it does not cover
+	except [][]*regexp.Regexp
 }
 
 // placeholder is a {Name} in a template.
 var placeholder = regexp.MustCompile(`\{[A-Za-z]+\}`)
 
-// NewTable reads a kind's rules. A template that cannot be read, or a path that is neither open nor a bypass, is a mistake in the program, so it panics.
+// NewTable reads a kind's rules. A path that cannot be read, or a rule that is neither open nor a bypass, is a mistake in the program, so it panics.
 func NewTable(rules ...Rule) *Table {
 	t := &Table{rules: rules}
 	for _, p := range rules {
-		template, below := strings.CutSuffix(p.Path, "/*")
-		if !strings.HasPrefix(template, "/") && template != "" {
-			panic(fmt.Sprintf("plugins: the path %q does not start with a /", p.Path))
-		}
 		if p.Pass != Open && p.Pass != Bypass {
 			panic(fmt.Sprintf("plugins: the path %q does not say whether it is open or a bypass", p.Path))
 		}
 
-		var pattern strings.Builder
-		pattern.WriteString("^")
-
-		rest := strings.ToLower(template)
-		for {
-			at := placeholder.FindStringIndex(rest)
-			if at == nil {
-				break
-			}
-			pattern.WriteString(regexp.QuoteMeta(rest[:at[0]]) + "[^/]+")
-			rest = rest[at[1]:]
+		except := make([]*regexp.Regexp, 0, len(p.Except))
+		for _, e := range p.Except {
+			except = append(except, compile(e))
 		}
-		pattern.WriteString(regexp.QuoteMeta(rest))
 
-		if below {
-			pattern.WriteString("/.*")
-		}
-		pattern.WriteString("$")
-
-		t.patterns = append(t.patterns, regexp.MustCompile(pattern.String()))
+		t.patterns = append(t.patterns, compile(p.Path))
+		t.except = append(t.except, except)
 	}
 
 	return t
+}
+
+// compile turns a path as a rule writes it into what matches it: each {Name} is part of one segment, and a closing /* is everything below.
+func compile(path string) *regexp.Regexp {
+	template, below := strings.CutSuffix(path, "/*")
+	if !strings.HasPrefix(template, "/") && template != "" {
+		panic(fmt.Sprintf("plugins: the path %q does not start with a /", path))
+	}
+
+	var pattern strings.Builder
+	pattern.WriteString("^")
+
+	rest := strings.ToLower(template)
+	for {
+		at := placeholder.FindStringIndex(rest)
+		if at == nil {
+			break
+		}
+		pattern.WriteString(regexp.QuoteMeta(rest[:at[0]]) + "[^/]+")
+		rest = rest[at[1]:]
+	}
+	pattern.WriteString(regexp.QuoteMeta(rest))
+
+	if below {
+		pattern.WriteString("/.*")
+	}
+	pattern.WriteString("$")
+
+	return regexp.MustCompile(pattern.String())
 }
 
 // Rules is every rule in the table.
@@ -99,9 +128,16 @@ func (t *Table) Match(method, path string) (Rule, bool) {
 		if len(p.Methods) > 0 && !slices.Contains(p.Methods, strings.ToUpper(method)) {
 			continue
 		}
-		if pattern.MatchString(path) {
-			return p, true
+		if !pattern.MatchString(path) {
+			continue
 		}
+
+		// a path the rule leaves out comes under another rule, or under none and needs a key
+		if slices.ContainsFunc(t.except[i], func(e *regexp.Regexp) bool { return e.MatchString(path) }) {
+			continue
+		}
+
+		return p, true
 	}
 
 	return Rule{}, false

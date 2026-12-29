@@ -361,6 +361,11 @@ func TestBypassPathsAreFound(t *testing.T) {
 		{"GET", "/emby/Items/6/Images/Chapter/3", true},
 		{"GET", "/emby/Items/6/Images/Backdrop/0", true},
 		{"GET", "/emby/Items/6/Images/Chapter/3/more", false},
+		{"GET", "/web/ConfigurationPage", true},
+		{"GET", "/emby/web/configurationpage", true},
+		{"POST", "/web/ConfigurationPage", false},
+		{"GET", "/web/ConfigurationPages", false},
+		{"GET", "/emby/web/configurationpages", false},
 		{"POST", "/emby/videos/6/hls1/main/900.ts", false},
 		{"GET", "/emby/videos/6/hls1/main/900.ts/more", false},
 		{"GET", "/emby/videos/6/hls1/main", false},
@@ -370,6 +375,46 @@ func TestBypassPathsAreFound(t *testing.T) {
 		rule, listed := kind.Rule(request(c.method, c.path))
 		if listed != c.bypass || (rule.Pass == plugins.Bypass) != c.bypass {
 			t.Errorf("%s %s: listed %v as %q; want bypass %v and never open", c.method, c.path, listed, rule.Pass, c.bypass)
+		}
+	}
+}
+
+// Strict, the paths a setup can do without are not listed, so they need a key. What nobody can sign in or play without stays as it was.
+func TestStrictLeavesOutWhatASetupCanDoWithout(t *testing.T) {
+	t.Parallel()
+
+	loose, strict := emby.New(emby.Options{}), emby.New(emby.Options{Strict: true})
+
+	for _, c := range []struct {
+		method, path string
+		optional     bool
+	}{
+		{"POST", "/emby/Users/ForgotPassword", true},
+		{"POST", "/Users/ForgotPassword/Pin", true},
+		{"GET", "/emby/Connect/Exchange", true},
+		{"GET", "/emby/System/Ping", true},
+		{"OPTIONS", "/emby/Items/6/PlaybackInfo", true},
+		{"POST", "/emby/Users/AuthenticateByName", false},
+		{"GET", "/web/index.html", false},
+		{"GET", "/favicon.ico", false},
+		{"GET", "/emby/System/Info/Public", false},
+		{"GET", "/emby/Users/Public", false},
+		{"GET", "/emby/Branding/Css.css", false},
+		{"GET", "/emby/videos/42/hls1/main/900.ts", false},
+		{"GET", "/emby/Items/6/Images/Chapter/3", false},
+		{"GET", "/web/ConfigurationPage", false},
+	} {
+		if _, listed := loose.Rule(request(c.method, c.path)); !listed {
+			t.Errorf("not strict: %s %s is not listed", c.method, c.path)
+		}
+		if _, listed := strict.Rule(request(c.method, c.path)); listed == c.optional {
+			t.Errorf("strict: %s %s listed %v, want %v", c.method, c.path, listed, !c.optional)
+		}
+	}
+
+	for _, r := range strict.Rules() {
+		if r.Optional {
+			t.Errorf("strict still holds the optional %s", r.Path)
 		}
 	}
 }
@@ -390,6 +435,8 @@ func TestNothingElseIsListed(t *testing.T) {
 		{"GET", "/Items/6/mediasource_6/Subtitles/2/0/Stream.vtt"},
 		{"GET", "/Items/6/Images/Primary/0/more"},
 		{"GET", "/favicon.ico/more"},
+		{"GET", "/web/ConfigurationPages"},
+		{"GET", "/EMBY/WEB/CONFIGURATIONPAGES"},
 		{"POST", "/favicon.ico"},
 		{"GET", "/Users/AuthenticateByName"},
 		{"DELETE", "/web/index.html"},
