@@ -5,10 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
+
+	"github.com/sirupsen/logrus"
 )
 
 // saveEvery is how often what changed is written to the state file. It is also written when the gate is told to stop.
@@ -26,7 +30,8 @@ type keptName struct {
 }
 
 // restore reads the state file, so a restart does not forget who is signed in where. What has aged out is left behind. A file that is not
-// there is a first start, and one that cannot be read is a warning: either way the gate starts with nothing remembered.
+// there is a first start, and one that cannot be read is a warning: either way the gate starts with nothing remembered. What it read is said
+// among the decisions.
 func (g *Gate) restore() {
 	if g.o.State == "" {
 		return
@@ -34,6 +39,8 @@ func (g *Gate) restore() {
 
 	raw, err := os.ReadFile(g.o.State)
 	if errors.Is(err, fs.ErrNotExist) {
+		g.o.Decisions.WithField("file", g.o.State).Info("no state file yet")
+
 		return
 	}
 
@@ -57,6 +64,24 @@ func (g *Gate) restore() {
 	}
 
 	g.restored = len(g.names) > 0
+
+	is := kept{Addresses: map[string]keptName{}}
+	for address, n := range g.names {
+		is.Addresses[address] = keptName{User: n.user, At: n.at, Until: n.until}
+	}
+
+	g.tell("state read", is, now, logrus.Fields{"aged_out": len(was.Addresses) - len(is.Addresses)})
+}
+
+// tell says among the decisions what the state file holds: one line for the file, then one for each address with who is remembered there
+// and for how much longer.
+func (g *Gate) tell(msg string, is kept, now time.Time, more logrus.Fields) {
+	g.o.Decisions.WithFields(logrus.Fields{"file": g.o.State, "remembered": len(is.Addresses)}).WithFields(more).Info(msg)
+
+	for _, address := range slices.Sorted(maps.Keys(is.Addresses)) {
+		n := is.Addresses[address]
+		g.o.Decisions.WithFields(logrus.Fields{"client": address, "user": n.User, "for": n.Until.Sub(now).Round(time.Second).String()}).Info("remembered")
+	}
 }
 
 // Keep writes the state file now and then, and once more when ctx ends. It returns at once when there is no state file.
@@ -71,19 +96,20 @@ func (g *Gate) Keep(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			g.save()
+			g.save(true)
 
 			return
 		case <-tick.C:
-			g.save()
+			g.save(false)
 		}
 	}
 }
 
 // save writes the state file if anything changed since it was last written: whole, under another name first, so a reader never sees half.
-func (g *Gate) save() {
+// The last write, as the gate stops, is made whatever changed, and what it wrote is said among the decisions.
+func (g *Gate) save(last bool) {
 	g.mu.Lock()
-	if !g.unsaved {
+	if !g.unsaved && !last {
 		g.mu.Unlock()
 
 		return
@@ -108,6 +134,12 @@ func (g *Gate) save() {
 		if !told {
 			g.o.Log.Warnf("the state file %s could not be written, so a restart will forget who is signed in: %v", g.o.State, err)
 		}
+
+		return
+	}
+
+	if last {
+		g.tell("state written", is, now, nil)
 	}
 }
 

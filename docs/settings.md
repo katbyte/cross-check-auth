@@ -55,4 +55,13 @@ A key that names no setting stops the start.
 
 ## Logging
 
-Decisions go to standard output, one line each. What the program says of itself goes to standard error: warnings and errors unless `--log` asks for more. `--log trace` shows each question put to the server, with every key blanked.
+Decisions go to standard output, one line each. With `--state`, so does a line when the file is read at the start and when it is written at the stop, then one for each address remembered:
+
+```text
+level=info msg="state read" aged_out=2 file=/var/lib/cross-check-auth/state.json remembered=1
+level=info msg=remembered client=203.0.113.7 for=42m10s user=alice
+```
+
+`for` is how much longer that address keeps the name.
+
+What the program says of itself goes to standard error: warnings and errors unless `--log` asks for more. `--log trace` shows each question put to the server, with every key blanked.

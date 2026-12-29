@@ -492,7 +492,8 @@ func TestJustStartedTheBypassPathsNeedNoKey(t *testing.T) {
 }
 
 // With a state file a restart does not forget who is signed in where, so there is no grace: the known address is still passed and a stranger
-// still is not. What is remembered ages out as it would have, the file holds no key, and only its owner can read it.
+// still is not. What is remembered ages out as it would have, the file holds no key, and only its owner can read it. Reading it at the start
+// and writing it at the stop are each said, with who is remembered and for how much longer.
 func TestAStateFileKeepsWhoIsSignedInAcrossARestart(t *testing.T) {
 	t.Parallel()
 
@@ -501,11 +502,15 @@ func TestAStateFileKeepsWhoIsSignedInAcrossARestart(t *testing.T) {
 
 	// a first start has nothing to read, so it has its grace
 	first := stand(t, o)
+	if said := first.decisions.String(); !strings.Contains(said, `msg="no state file yet"`) || !strings.Contains(said, "file="+file) {
+		t.Errorf("a first start does not say there is no state file yet: %s", said)
+	}
 	want(t, "a stranger, on a first start", first.ask(stranger, "GET", segment), http.StatusOK, "", "")
 
 	alice := first.emby.Viewer("alice", "alices-tv")
 	want(t, "alice", first.ask(home, "POST", "/emby/Sessions/Playing/Progress", "X-Emby-Token", alice), http.StatusOK, "alice", gate.FromKey)
 	first.stop()
+	said(t, "stopping", first, `msg="state written"`, "file="+file, "remembered=1", "msg=remembered", "client="+home, "user=alice", "for=1h0m0s")
 
 	raw, err := os.ReadFile(file) //nolint:gosec // G304: the file this test had the gate write
 	if err != nil {
@@ -520,6 +525,7 @@ func TestAStateFileKeepsWhoIsSignedInAcrossARestart(t *testing.T) {
 
 	first.clock.pass(3 * time.Minute)
 	second := first.again(o)
+	said(t, "starting again", second, `msg="state read"`, "file="+file, "remembered=1", "aged_out=0", "msg=remembered", "client="+home, "user=alice", "for=57m0s")
 	want(t, "alice's address, after a restart", second.ask(home, "GET", segment), http.StatusOK, "alice", gate.FromMemory)
 	if !strings.Contains(second.last(), `why="user ip"`) {
 		t.Errorf("the pass after a restart is not put down to her address: %s", second.last())
@@ -529,6 +535,14 @@ func TestAStateFileKeepsWhoIsSignedInAcrossARestart(t *testing.T) {
 	// ten minutes after her key, not after the restart
 	first.clock.pass(8 * time.Minute)
 	want(t, "alice's address, eleven minutes after her key", second.ask(home, "GET", segment), http.StatusUnauthorized, "", gate.FromMemory)
+
+	// a start after her hour is up says she aged out, and remembers nobody
+	first.clock.pass(time.Hour)
+	late := first.again(o)
+	said(t, "starting an hour on", late, `msg="state read"`, "remembered=0", "aged_out=1")
+	if strings.Contains(late.decisions.String(), "msg=remembered") || strings.Contains(late.decisions.String(), alice) {
+		t.Errorf("an hour on someone is still named, or a key is logged: %s", late.decisions.String())
+	}
 
 	// a file that cannot be read is a warning and a start with nothing remembered
 	if err := os.WriteFile(file, []byte("{not json"), 0o600); err != nil {
@@ -547,6 +561,17 @@ func TestAStateFileKeepsWhoIsSignedInAcrossARestart(t *testing.T) {
 	nowhere.stop()
 	if got := strings.Count(nowhere.log.String(), "could not be written"); got != 1 {
 		t.Errorf("a state file that cannot be written was warned of %d times, want once: %s", got, nowhere.log.String())
+	}
+}
+
+// said fails the test unless everything given is among what the gate wrote of its decisions.
+func said(t *testing.T, when string, s *stood, parts ...string) {
+	t.Helper()
+
+	for _, part := range parts {
+		if !strings.Contains(s.decisions.String(), part) {
+			t.Errorf("%s: %s is not said: %s", when, part, s.decisions.String())
+		}
 	}
 }
 

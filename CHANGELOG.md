@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- **The state file is logged.** A line when it is read and when it is written at the stop, with who is remembered and for how long.
+
 ## 0.2.0
 
 - **A plug-in's settings page is no longer open to strangers.** Emby and Jellyfin are passed it only from a signed-in address.
