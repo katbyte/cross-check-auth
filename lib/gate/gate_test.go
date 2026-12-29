@@ -1,0 +1,520 @@
+package gate_test
+
+import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/katbyte/crosscheckauth/lib/gate"
+	"github.com/katbyte/crosscheckauth/lib/kinds/emby"
+	"github.com/katbyte/crosscheckauth/lib/kinds/emby/embytest"
+	"github.com/katbyte/go-kt/clog"
+	"github.com/sirupsen/logrus"
+)
+
+// junk is a key shaped like a real one that no server gave out.
+const junk = "0123456789abcdef0123456789abcdef"
+
+// The paths the tests ask about: one Emby answers without a key, one of the ordinary API, and two that need no key.
+const (
+	subtitle = "/Videos/6/mediasource_6/Subtitles/2/Stream.srt"
+	items    = "/emby/Items"
+	signIn   = "/emby/Users/AuthenticateByName"
+	webApp   = "/web/index.html"
+)
+
+// The addresses requests come from.
+const (
+	home     = "203.0.113.9"
+	stranger = "198.51.100.7"
+)
+
+// clock is a clock a test moves by hand.
+type clock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.now
+}
+
+func (c *clock) pass(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.now = c.now.Add(d)
+}
+
+// stood is a gate in front of a stand-in Emby, with what it logs.
+type stood struct {
+	t         *testing.T
+	gate      http.Handler
+	emby      *embytest.Server
+	clock     *clock
+	decisions *safe
+	log       *safe
+}
+
+// safe is a buffer a handler and a test may both use.
+type safe struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (s *safe) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.buf.Write(p)
+}
+
+func (s *safe) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.buf.String()
+}
+
+// stand makes a gate with these options in front of a new stand-in Emby.
+func stand(t *testing.T, o gate.Options) *stood {
+	t.Helper()
+
+	s := &stood{t: t, emby: embytest.New(t), clock: &clock{now: time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)}, decisions: &safe{}, log: &safe{}}
+
+	server, err := url.Parse(s.emby.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	decisions := clog.NewWithOutput(s.decisions)
+	decisions.SetLevel(logrus.InfoLevel)
+
+	o.Kind, o.Decisions, o.Log, o.Now = emby.New(emby.Options{Server: server}), decisions, clog.NewWithOutput(s.log), s.clock.Now
+	s.gate = gate.New(o).Handler()
+
+	return s
+}
+
+// answer is what the gate answered a proxy.
+type answer struct {
+	status int
+	header http.Header
+	body   string
+}
+
+// answered reads what the gate wrote.
+func answered(w *httptest.ResponseRecorder) answer {
+	return answer{status: w.Code, header: w.Header(), body: w.Body.String()}
+}
+
+// ask is a proxy's question about a viewer's request from an address, as Traefik puts it, with the viewer's headers as name, value pairs.
+func (s *stood) ask(from, method, address string, headers ...string) answer {
+	s.t.Helper()
+
+	r := httptest.NewRequestWithContext(s.t.Context(), http.MethodGet, "/", http.NoBody)
+	r.Header.Set("X-Forwarded-Method", method)
+	r.Header.Set("X-Forwarded-Uri", address)
+	r.Header.Set("X-Forwarded-For", from)
+	for i := 0; i+1 < len(headers); i += 2 {
+		r.Header.Add(headers[i], headers[i+1])
+	}
+
+	w := httptest.NewRecorder()
+	s.gate.ServeHTTP(w, r)
+
+	return answered(w)
+}
+
+// last is the last decision logged.
+func (s *stood) last() string {
+	lines := strings.Split(strings.TrimSpace(s.decisions.String()), "\n")
+
+	return lines[len(lines)-1]
+}
+
+// want fails the test unless an answer has this status and names this user, known this way.
+func want(t *testing.T, what string, got answer, status int, user, from string) {
+	t.Helper()
+
+	if got.status != status || got.header.Get(gate.UserHeader) != user || got.header.Get(gate.UserFromHeader) != from {
+		t.Errorf("%s: %d as %q from %q, want %d as %q from %q", what, got.status, got.header.Get(gate.UserHeader), got.header.Get(gate.UserFromHeader), status, user, from)
+	}
+}
+
+// A request passes when the server accepts its key, wherever the key is, and is refused when it carries none or one the server does not
+// accept: on a path Emby itself would have answered without checking, and on any other.
+func TestARequestPassesOnlyWithAKeyTheServerAccepts(t *testing.T) {
+	t.Parallel()
+
+	s := stand(t, gate.Options{})
+	alice := s.emby.Viewer("alice", "alices-phone")
+	apiKey := s.emby.APIKey()
+
+	for _, path := range []string{subtitle, items} {
+		want(t, path+" with no key", s.ask(stranger, "GET", path), http.StatusUnauthorized, "", "")
+		want(t, path+" with a made-up key", s.ask(stranger, "GET", path+"?api_key="+junk), http.StatusUnauthorized, "", "")
+		want(t, path+" with a made-up key in a header", s.ask(stranger, "GET", path, "X-Emby-Token", junk), http.StatusUnauthorized, "", "")
+		want(t, path+" with a made-up header and a real address", s.ask(stranger, "GET", path+"?api_key="+alice, "X-Emby-Token", junk), http.StatusUnauthorized, "", "")
+		want(t, path+" with a key in the address", s.ask(home, "GET", path+"?api_key="+alice), http.StatusOK, "alice", gate.FromKey)
+		want(t, path+" with a key in a header", s.ask(home, "GET", path, "X-Emby-Token", alice), http.StatusOK, "alice", gate.FromKey)
+		want(t, path+" with a key in the sign-in header", s.ask(home, "GET", path, "Authorization", `Emby Client="Emby Web", DeviceId="alices-phone", Token="`+alice+`"`), http.StatusOK, "alice", gate.FromKey)
+		want(t, path+" with an API key", s.ask("192.0.2.1", "GET", path+"?api_key="+apiKey), http.StatusOK, "", "")
+	}
+
+	want(t, "a malformed key", s.ask(stranger, "GET", items+"?api_key=two+words"), http.StatusUnauthorized, "", "")
+	if asked := s.emby.Asked(); strings.Contains(asked[len(asked)-1].Query, "two") {
+		t.Error("the server was asked about a malformed key")
+	}
+
+	if body := s.ask(stranger, "GET", items).body; body != "no key\n" {
+		t.Errorf("a refusal says %q, want why", body)
+	}
+}
+
+// A path that carries no key by its nature passes without one, and the server is not asked. Written any way but the plain one it is a path like
+// any other, and needs a key.
+func TestAnOpenPathNeedsNoKey(t *testing.T) {
+	t.Parallel()
+
+	s := stand(t, gate.Options{})
+
+	want(t, "signing in", s.ask(stranger, "POST", signIn), http.StatusOK, "", "")
+	want(t, "the web app", s.ask(stranger, "GET", webApp), http.StatusOK, "", "")
+	want(t, "the web app, with a made-up key", s.ask(stranger, "GET", webApp+"?api_key="+junk), http.StatusOK, "", "")
+	want(t, "a browser's question before a request", s.ask(stranger, "OPTIONS", items), http.StatusOK, "", "")
+
+	if n := len(s.emby.Asked()); n != 0 {
+		t.Errorf("the server was asked %d times about paths that need no key", n)
+	}
+
+	for _, path := range []string{"/web/../Items", "/web/%2e%2e/Items", "/web//../Items", "//web/index.html", "/emby/emby/web/index.html", `/web\..\Items`, "/web/index.html;x", "/web/"} {
+		want(t, path, s.ask(stranger, "GET", path), http.StatusUnauthorized, "", "")
+	}
+	want(t, "the sign-in path, read and not posted", s.ask(stranger, "GET", signIn), http.StatusUnauthorized, "", "")
+}
+
+// Watching passes everything, with the same decision logged as would have been made: nothing is refused, and nothing that would have been is
+// missing from the log.
+func TestWatchingPassesEverythingAndSaysWhatItWouldRefuse(t *testing.T) {
+	t.Parallel()
+
+	s := stand(t, gate.Options{Watch: true})
+	alice := s.emby.Viewer("alice", "alices-phone")
+
+	for what, c := range map[string]struct {
+		address, says, why, key string
+	}{
+		"no key":        {subtitle, `msg="would refuse"`, `why="no key"`, "key=nowhere"},
+		"a made-up key": {subtitle + "?api_key=" + junk, `msg="would refuse"`, `why="key refused"`, `key="address api_key"`},
+		"a real key":    {subtitle + "?api_key=" + alice, "msg=pass", `why="key accepted"`, `key="address api_key"`},
+	} {
+		if got := s.ask(stranger, "GET", c.address); got.status != http.StatusOK {
+			t.Errorf("%s: %d while watching, want 200", what, got.status)
+		}
+
+		for _, part := range []string{c.says, c.why, c.key, "listed=unchecked", "client=" + stranger, "method=GET", "path=" + subtitle} {
+			if !strings.Contains(s.last(), part) {
+				t.Errorf("%s: the log lacks %s: %s", what, part, s.last())
+			}
+		}
+	}
+}
+
+// A key is never logged, whether it was accepted, refused, malformed or in a place the server could not be asked about, and neither is the
+// rest of what follows an address's "?".
+func TestAKeyIsNeverLogged(t *testing.T) {
+	t.Parallel()
+
+	s := stand(t, gate.Options{})
+	alice := s.emby.Viewer("alice", "alices-phone")
+
+	const malformed = "malformed key with spaces"
+
+	s.ask(home, "GET", items+"?api_key="+alice+"&SearchTerm=private")
+	s.ask(home, "GET", items, "X-Emby-Token", alice)
+	s.ask(home, "GET", items, "Authorization", `Emby DeviceId="alices-phone", Token="`+alice+`"`)
+	s.ask(home, "GET", items+"?api_key="+junk)
+	s.ask(home, "GET", items+"?api_key="+url.QueryEscape(malformed))
+	s.ask(home, "GET", webApp+"?api_key="+alice)
+
+	s.emby.Answer(http.StatusInternalServerError, "")
+	s.clock.pass(time.Hour)
+	s.ask(home, "GET", items+"?api_key="+alice)
+	s.ask(home, "GET", items+"?x-emby-token="+alice)
+
+	for name, text := range map[string]string{"decisions": s.decisions.String(), "log": s.log.String()} {
+		for _, secret := range []string{alice, junk, malformed, "private", "SearchTerm"} {
+			if strings.Contains(text, secret) {
+				t.Errorf("the %s hold %q:\n%s", name, secret, strings.ReplaceAll(text, alice, "ALICES-KEY"))
+			}
+		}
+	}
+
+	if n := strings.Count(s.decisions.String(), "\n"); n != 8 {
+		t.Errorf("%d decisions logged for 8 requests", n)
+	}
+}
+
+// Nearly every request is answered from memory: a key is asked about once, and the log says which requests the server was asked for.
+func TestAKeyIsAskedAboutOnce(t *testing.T) {
+	t.Parallel()
+
+	s := stand(t, gate.Options{Remember: 5 * time.Minute})
+	alice := s.emby.Viewer("alice", "alices-phone")
+
+	s.ask(home, "GET", items+"?api_key="+alice)
+	if !strings.Contains(s.last(), "asked=true") {
+		t.Errorf("the first request's log line does not say the server was asked: %s", s.last())
+	}
+	asked := len(s.emby.Asked())
+
+	for range 200 {
+		want(t, "again", s.ask(home, "GET", subtitle+"?api_key="+alice), http.StatusOK, "alice", gate.FromKey)
+	}
+	if n := len(s.emby.Asked()); n != asked {
+		t.Errorf("the server was asked %d more times for 200 more requests with the same key", n-asked)
+	}
+	if !strings.Contains(s.last(), "asked=false") {
+		t.Errorf("a request answered from memory is logged as asked: %s", s.last())
+	}
+
+	// a key taken away keeps working until its time is up, and no longer
+	s.emby.Revoke(alice)
+	s.clock.pass(4 * time.Minute)
+	want(t, "taken away, within the time", s.ask(home, "GET", items+"?api_key="+alice), http.StatusOK, "alice", gate.FromKey)
+	s.clock.pass(2 * time.Minute)
+	want(t, "taken away, past the time", s.ask(stranger, "GET", items+"?api_key="+alice), http.StatusUnauthorized, "", "")
+}
+
+// An address that sends too many keys the server refuses is turned away without the server being asked, with a status that says so.
+func TestTooManyRefusedKeysFromOneAddress(t *testing.T) {
+	t.Parallel()
+
+	s := stand(t, gate.Options{Tries: 3})
+
+	for i := range 3 {
+		want(t, "a made-up key", s.ask(stranger, "GET", items+"?api_key=made-up-"+strconv.Itoa(i)), http.StatusUnauthorized, "", "")
+	}
+	asked := len(s.emby.Asked())
+
+	for i := range 50 {
+		want(t, "one too many", s.ask(stranger, "GET", items+"?api_key=more-made-up-"+strconv.Itoa(i)), http.StatusTooManyRequests, "", "")
+	}
+	if n := len(s.emby.Asked()); n != asked {
+		t.Errorf("the server was asked %d more times after the limit", n-asked)
+	}
+	if !strings.Contains(s.last(), `why="too many refused keys from this address"`) {
+		t.Errorf("the log does not say why: %s", s.last())
+	}
+}
+
+// When the server cannot be asked a request is refused, with a status that does not tell an app its key is bad, unless the setting says to
+// pass. A key already in memory still passes either way.
+func TestAServerThatCannotBeAsked(t *testing.T) {
+	t.Parallel()
+
+	for _, pass := range []bool{false, true} {
+		s := stand(t, gate.Options{PassUnreachable: pass})
+		alice := s.emby.Viewer("alice", "alices-phone")
+		bob := s.emby.Viewer("bob", "bobs-tablet")
+
+		want(t, "alice, while the server answers", s.ask(home, "GET", items+"?api_key="+alice), http.StatusOK, "alice", gate.FromKey)
+
+		s.emby.Answer(http.StatusBadGateway, "")
+
+		status := http.StatusServiceUnavailable
+		if pass {
+			status = http.StatusOK
+		}
+		want(t, "bob, whose key was never judged", s.ask(stranger, "GET", items+"?api_key="+bob), status, "", "")
+		want(t, "alice, from memory", s.ask(home, "GET", items+"?api_key="+alice), http.StatusOK, "alice", gate.FromKey)
+		want(t, "no key at all", s.ask(stranger, "GET", items), http.StatusUnauthorized, "", "")
+
+		if !strings.Contains(s.log.String(), "could not be asked") {
+			t.Errorf("nothing in the log says the server could not be asked: %s", s.log.String())
+		}
+
+		// and it recovers once the server does
+		s.emby.Answer(0, "")
+		s.clock.pass(5 * time.Second)
+		want(t, "bob, once the server is back", s.ask(stranger, "GET", items+"?api_key="+bob), http.StatusOK, "bob", gate.FromKey)
+	}
+}
+
+// A door that takes a made-up key checks nothing, so nothing it says is believed: pointed at the wrong server, the gate refuses every key
+// rather than pass every request. The setting that passes when the server is unreachable does not pass this.
+func TestADoorThatChecksNothingIsNotBelieved(t *testing.T) {
+	t.Parallel()
+
+	s := stand(t, gate.Options{PassUnreachable: true})
+	alice := s.emby.Viewer("alice", "alices-phone")
+	s.emby.Answer(http.StatusOK, "[]")
+
+	want(t, "a made-up key", s.ask(stranger, "GET", items+"?api_key="+junk), http.StatusServiceUnavailable, "", "")
+	want(t, "a real key", s.ask(home, "GET", items+"?api_key="+alice), http.StatusServiceUnavailable, "", "")
+	want(t, "signing in", s.ask(stranger, "POST", signIn), http.StatusOK, "", "")
+
+	if !strings.Contains(s.log.String(), "accepted a made-up key") || !strings.Contains(s.last(), "why=\"open path\"") {
+		t.Errorf("the log does not say the door took a made-up key: %s", s.log.String())
+	}
+	if n := strings.Count(s.log.String(), "accepted a made-up key"); n != 1 {
+		t.Errorf("it is said %d times in a minute, want once", n)
+	}
+
+	// put right, it is believed again within a minute or so
+	s.emby.Answer(0, "")
+	s.clock.pass(61 * time.Second)
+	want(t, "a real key, once the door checks", s.ask(home, "GET", items+"?api_key="+alice), http.StatusOK, "alice", gate.FromKey)
+	want(t, "a made-up key, once the door checks", s.ask(stranger, "GET", items+"?api_key="+junk), http.StatusUnauthorized, "", "")
+}
+
+// A request that names nobody is put down to whoever was last confirmed at its address, marked as from memory, for as long as the setting
+// says. The name is for the log alone: it never passes a request that would have been refused.
+func TestARequestWithNoKeyIsNamedFromMemory(t *testing.T) {
+	t.Parallel()
+
+	s := stand(t, gate.Options{RememberName: time.Hour})
+	alice := s.emby.Viewer("alice", "alices-phone")
+	bob := s.emby.Viewer("bob", "bobs-tablet")
+
+	want(t, "before anyone signed in", s.ask(home, "GET", webApp), http.StatusOK, "", "")
+	want(t, "alice", s.ask(home, "GET", items+"?api_key="+alice), http.StatusOK, "alice", gate.FromKey)
+	want(t, "the web app, from alice's address", s.ask(home, "GET", webApp), http.StatusOK, "alice", gate.FromMemory)
+	want(t, "the web app, from another address", s.ask(stranger, "GET", webApp), http.StatusOK, "", "")
+
+	want(t, "no key, from alice's address", s.ask(home, "GET", items), http.StatusUnauthorized, "", "")
+	if !strings.Contains(s.last(), "msg=refuse") || !strings.Contains(s.last(), "user=alice") || !strings.Contains(s.last(), "user_from=memory") {
+		t.Errorf("the refusal is not put down to alice from memory: %s", s.last())
+	}
+
+	want(t, "an open path with alice's key", s.ask(stranger, "GET", webApp+"?api_key="+alice), http.StatusOK, "alice", gate.FromKey)
+
+	want(t, "bob, from the same address", s.ask(home, "GET", items+"?api_key="+bob), http.StatusOK, "bob", gate.FromKey)
+	want(t, "the web app, after bob", s.ask(home, "GET", webApp), http.StatusOK, "bob", gate.FromMemory)
+
+	s.clock.pass(61 * time.Minute)
+	want(t, "an hour on", s.ask(home, "GET", webApp), http.StatusOK, "", "")
+}
+
+// Whatever a viewer sends under the gate's own header names does not survive a pass: both headers are on every pass, empty when nobody is
+// named. A name is made fit for a header.
+func TestTheNameHeadersAreTheGatesAlone(t *testing.T) {
+	t.Parallel()
+
+	s := stand(t, gate.Options{})
+	odd := s.emby.Viewer("eve\r\nX-Injected: yes", "eves-laptop")
+
+	got := s.ask(stranger, "GET", webApp, gate.UserHeader, "admin", gate.UserFromHeader, gate.FromKey)
+	if values := got.header.Values(gate.UserHeader); len(values) != 1 || values[0] != "" {
+		t.Errorf("a pass that names nobody has %s: %q, want it there and empty", gate.UserHeader, values)
+	}
+	if values := got.header.Values(gate.UserFromHeader); len(values) != 1 || values[0] != "" {
+		t.Errorf("a pass that names nobody has %s: %q, want it there and empty", gate.UserFromHeader, values)
+	}
+
+	got = s.ask(stranger, "GET", items+"?api_key="+odd)
+	if name := got.header.Get(gate.UserHeader); name != "eve  X-Injected: yes" || got.header.Get("X-Injected") != "" {
+		t.Errorf("a name with a line break in it became %q", name)
+	}
+}
+
+// Where a request came from is the last address in X-Forwarded-For that is not a trusted proxy's: anything before it is the sender's own word.
+func TestWhereARequestCameFrom(t *testing.T) {
+	t.Parallel()
+
+	trusted := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("2001:db8::/32")}
+
+	for name, c := range map[string]struct {
+		trusted   []netip.Prefix
+		forwarded []string
+		want      string
+	}{
+		"one address":                      {nil, []string{"203.0.113.9"}, "203.0.113.9"},
+		"the sender's own word first":      {nil, []string{"1.2.3.4, 203.0.113.9"}, "203.0.113.9"},
+		"two headers":                      {nil, []string{"1.2.3.4", "203.0.113.9"}, "203.0.113.9"},
+		"behind a trusted proxy":           {trusted, []string{"1.2.3.4, 203.0.113.9, 10.1.2.3"}, "203.0.113.9"},
+		"behind two":                       {trusted, []string{"203.0.113.9, 2001:db8::1, 10.1.2.3"}, "203.0.113.9"},
+		"an untrusted proxy is the client": {nil, []string{"203.0.113.9, 10.1.2.3"}, "10.1.2.3"},
+		"an IPv4 address written as IPv6":  {trusted, []string{"203.0.113.9, ::ffff:10.1.2.3"}, "203.0.113.9"},
+		"nothing but trusted proxies":      {trusted, []string{"10.9.9.9, 10.1.2.3"}, "192.0.2.1"},
+		"not an address":                   {nil, []string{"203.0.113.9, unknown"}, "192.0.2.1"},
+		"no header":                        {nil, nil, "192.0.2.1"},
+	} {
+		s := stand(t, gate.Options{Trusted: c.trusted})
+
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody)
+		r.Header.Set("X-Forwarded-Method", "GET")
+		r.Header.Set("X-Forwarded-Uri", items)
+		for _, line := range c.forwarded {
+			r.Header.Add("X-Forwarded-For", line)
+		}
+		s.gate.ServeHTTP(httptest.NewRecorder(), r)
+
+		if !strings.Contains(s.last(), "client="+c.want+" ") {
+			t.Errorf("%s: want client=%s in: %s", name, c.want, s.last())
+		}
+	}
+}
+
+// A proxy that does not say which request it asks about gets nothing passed on a path's account: the gate's own path is not the viewer's. A
+// key in a header still counts, and the log says once what the proxy should send. nginx's names for the two headers are read as well.
+func TestAProxyThatDoesNotSayWhatWasAskedFor(t *testing.T) {
+	t.Parallel()
+
+	s := stand(t, gate.Options{})
+	alice := s.emby.Viewer("alice", "alices-phone")
+
+	silent := func(headers ...string) answer {
+		// the proxy's own request is for a path that would be open if it were the viewer's
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, webApp, http.NoBody)
+		for i := 0; i+1 < len(headers); i += 2 {
+			r.Header.Set(headers[i], headers[i+1])
+		}
+
+		w := httptest.NewRecorder()
+		s.gate.ServeHTTP(w, r)
+
+		return answered(w)
+	}
+
+	want(t, "nothing said, no key", silent(), http.StatusUnauthorized, "", "")
+	want(t, "only the method said", silent("X-Forwarded-Method", "GET"), http.StatusUnauthorized, "", "")
+	want(t, "only the address said", silent("X-Forwarded-Uri", webApp), http.StatusUnauthorized, "", "")
+	want(t, "nothing said, a key in a header", silent("X-Emby-Token", alice), http.StatusOK, "alice", gate.FromKey)
+
+	if n := strings.Count(s.log.String(), "did not say which request"); n != 1 {
+		t.Errorf("the log says what the proxy should send %d times, want once: %s", n, s.log.String())
+	}
+
+	want(t, "said nginx's way", silent("X-Original-Method", "GET", "X-Original-URI", webApp), http.StatusOK, "alice", gate.FromMemory)
+	want(t, "a whole url", silent("X-Forwarded-Method", "GET", "X-Forwarded-Uri", "https://emby.example.net"+items+"?api_key="+alice), http.StatusOK, "alice", gate.FromKey)
+}
+
+// The health check answers whatever state the server is in, and is the one path of the gate's own that is not a proxy's question.
+func TestTheHealthCheck(t *testing.T) {
+	t.Parallel()
+
+	s := stand(t, gate.Options{})
+	s.emby.Close()
+
+	w := httptest.NewRecorder()
+	s.gate.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/healthz", http.NoBody))
+
+	if w.Code != http.StatusOK || w.Body.String() != "ok\n" {
+		t.Errorf("/healthz = %d %q, want 200 ok", w.Code, w.Body.String())
+	}
+	if s.decisions.String() != "" {
+		t.Errorf("the health check was logged as a decision: %s", s.decisions.String())
+	}
+}

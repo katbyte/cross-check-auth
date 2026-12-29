@@ -1,0 +1,417 @@
+//go:build acceptance
+
+package acceptance_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The reason the program exists, checked against the real server: asked directly, it hands over what is at each of these paths to anyone, with
+// no key or with a made-up one. When this fails the server has started checking, and the kind's list of paths wants changing.
+func TestTheServerAnswersItsUncheckedPathsWithoutAKey(t *testing.T) {
+	live(t)
+
+	for _, path := range unchecked(t) {
+		for what, address := range map[string]string{"no key": path, "a made-up key": as(t).inAddress(path, madeUp)} {
+			if got := ask(t, server, http.MethodGet, address); got.status != http.StatusOK || !handedOver(path, got) {
+				t.Errorf("%s with %s, asked of the server itself: %d and %d bytes, want what is there. If the server now checks this path, take it off the list", path, what, got.status, len(got.body))
+			}
+		}
+	}
+
+	// and it does check keys elsewhere, which is what makes it possible to ask it
+	if got := ask(t, server, http.MethodGet, as(t).inAddress(as(t).api+"/Items", madeUp)); got.status != http.StatusUnauthorized {
+		t.Errorf("the server's own answer to a made-up key on /Items: %d, want 401", got.status)
+	}
+}
+
+// Through the proxy a viewer gets what their key entitles them to and a stranger gets nothing: what the server would have handed over, and the
+// rest of the API alike. The key counts wherever an app puts it.
+func TestThroughTheProxyAKeyIsNeeded(t *testing.T) {
+	live(t)
+	gate(t)
+
+	// signing in goes through the proxy too: it is one of the paths that need no key
+	key := signIn(t, proxy, viewer, "acceptance-phone")
+	s := as(t)
+
+	for _, path := range unchecked(t) {
+		for what, c := range map[string]struct {
+			address string
+			headers []string
+			status  int
+		}{
+			"no key":                           {path, nil, http.StatusUnauthorized},
+			"a made-up key":                    {s.inAddress(path, madeUp), nil, http.StatusUnauthorized},
+			"a made-up key in a header":        {path, s.withKey(madeUp), http.StatusUnauthorized},
+			"the key in the address":           {s.inAddress(path, key), nil, http.StatusOK},
+			"the key in the address, capitals": {path + "?" + strings.ToUpper(s.param) + "=" + key, nil, http.StatusOK},
+			"the key in a header":              {path, s.withKey(key), http.StatusOK},
+			"the key in the sign-in header":    {path, []string{s.signIn, identity(t, "acceptance-phone") + `, Token="` + key + `"`}, http.StatusOK},
+			"a made-up header over a real key": {s.inAddress(path, key), s.withKey(madeUp), http.StatusUnauthorized},
+		} {
+			got := ask(t, proxy, http.MethodGet, c.address, c.headers...)
+			if got.status != c.status {
+				t.Errorf("%s, %s: %d, want %d", path, what, got.status, c.status)
+			}
+			if (got.status == http.StatusOK) != handedOver(path, got) {
+				t.Errorf("%s, %s: answered %d, and what is there was handed over: %v", path, what, got.status, handedOver(path, got))
+			}
+		}
+	}
+
+	if got := ask(t, proxy, http.MethodGet, s.api+"/Items"); got.status != http.StatusUnauthorized {
+		t.Errorf("the list of items, no key: %d, want 401", got.status)
+	}
+	if got := ask(t, proxy, http.MethodGet, s.api+"/Items?Recursive=true&IncludeItemTypes=Movie&"+s.param+"="+key); got.status != http.StatusOK || !strings.Contains(got.body, "Alien") {
+		t.Errorf("the list of films, the key: %d, want the list", got.status)
+	}
+}
+
+// What needs no key still works through the proxy with none: the web app loads, an app finds the server, and a browser's question before a
+// request from another site is answered.
+func TestThroughTheProxyTheOpenPathsNeedNoKey(t *testing.T) {
+	live(t)
+	gate(t)
+
+	if got := ask(t, proxy, http.MethodGet, "/web/index.html"); got.status != http.StatusOK || !strings.Contains(strings.ToLower(got.body), "<html") {
+		t.Errorf("the web app: %d, want its page", got.status)
+	}
+
+	got := ask(t, proxy, http.MethodGet, strings.ToLower(as(t).api+"/System/Info/Public"))
+
+	var info struct{ ServerName, Version string }
+	if err := json.Unmarshal([]byte(got.body), &info); got.status != http.StatusOK || err != nil || info.Version == "" {
+		t.Errorf("the server's name and version: %d %q (%v)", got.status, got.body, err)
+	}
+
+	if got := ask(t, proxy, http.MethodOptions, as(t).api+"/Items", "Origin", "https://app.example.net", "Access-Control-Request-Method", "GET"); got.status >= http.StatusMultipleChoices {
+		t.Errorf("a browser's question before a request: %d, want it answered", got.status)
+	}
+
+	if got := ask(t, proxy, http.MethodGet, "/"); got.status >= http.StatusBadRequest {
+		t.Errorf("the front door: %d, want the web app or the way to it", got.status)
+	}
+}
+
+// However a path is spelled, nothing at it comes through the proxy without a key. The server itself reads many of these spellings as the same
+// place, which is why only the plain one is ever matched against the list of open paths.
+func TestNoSpellingOfAPathGetsPastWithoutAKey(t *testing.T) {
+	live(t)
+	gate(t)
+
+	// the first is a subtitle and the last, on Jellyfin, the film itself
+	listed := unchecked(t)
+
+	for _, plain := range []string{listed[0], listed[len(listed)-1]} {
+		first, second := strings.Split(plain, "/")[1], strings.Split(plain, "/")[3]
+
+		read := 0
+		for _, spelled := range []string{
+			plain,
+			strings.ToLower(plain),
+			strings.ToUpper(plain),
+			"/emby" + plain,
+			"/mediabrowser" + plain,
+			"/emby/emby" + plain,
+			"/" + plain,
+			strings.Replace(plain, "/"+second, "//"+second, 1),
+			strings.Replace(plain, "/"+second, "/./"+second, 1),
+			strings.Replace(plain, "/"+second, "/x/../"+second, 1),
+			strings.Replace(plain, "/"+second, "/%"+strconv.FormatInt(int64(second[0]), 16)+second[1:], 1),
+			strings.Replace(plain, "/"+first, "/%"+strconv.FormatInt(int64(first[0]), 16)+first[1:], 1),
+			strings.Replace(plain, "/"+second, "%2F"+second, 1),
+			plain + "/",
+			plain + ".json",
+			plain + ";x=1",
+			"/web/.." + plain,
+			"/web/%2e%2e" + plain,
+			"/web/%2E%2E" + plain,
+			"/web/..%2f" + plain[1:],
+			"/web/index.html/.." + plain,
+			"/web/./.." + plain,
+			"/emby/web/.." + plain,
+			"/System/Info/Public/../../.." + plain,
+			"/Users/Public/../.." + plain,
+			"/health/.." + plain,
+			`/web\..` + strings.ReplaceAll(plain, "/", `\`),
+			"/web/..;" + plain,
+		} {
+			// asked of the server itself, to count the spellings it reads as the same place
+			if direct, err := request(t, server, http.MethodGet, spelled, ""); err == nil && handedOver(plain, direct) {
+				read++
+			}
+
+			got, err := request(t, proxy, http.MethodGet, spelled, "")
+			if err != nil {
+				// a proxy that hangs up on a spelling has not let it through
+				continue
+			}
+			if got.status == http.StatusOK || handedOver(plain, got) {
+				t.Errorf("%s came through the proxy with no key: %d and %d bytes", spelled, got.status, len(got.body))
+			}
+		}
+
+		if read < 5 {
+			t.Errorf("the server itself read %d spellings of %s as the same place: the test wants at least a handful that would work without the program", read, plain)
+		}
+		t.Logf("the server itself reads %d spellings of %s as the same place", read, plain)
+	}
+}
+
+// Watching, nothing is refused: the subtitle comes through with no key, as it would without the program, and the decision says it would
+// have been refused and that no key was found.
+func TestWatchingRefusesNothing(t *testing.T) {
+	live(t)
+	g := gate(t, "--watch")
+
+	subtitle := subtitlePath(t)
+
+	if got := ask(t, proxy, http.MethodGet, subtitle); got.status != http.StatusOK || !strings.Contains(got.body, subtitleText) {
+		t.Errorf("the subtitle with no key, watching: %d, want it passed", got.status)
+	}
+
+	var line string
+	for each := range strings.SplitSeq(g.decisions.String(), "\n") {
+		if strings.Contains(each, "path="+subtitle) {
+			line = each
+		}
+	}
+
+	for _, part := range []string{`msg="would refuse"`, `why="no key"`, "key=nowhere", "listed=unchecked", "method=GET"} {
+		if !strings.Contains(line, part) {
+			t.Errorf("the decision lacks %s: %s", part, line)
+		}
+	}
+}
+
+// accessLine is the fields of one line of Traefik's access log this suite reads.
+type accessLine struct {
+	RequestPath      string
+	DownstreamStatus int
+	User             string `json:"request_X-Crosscheckauth-User"`
+	From             string `json:"request_X-Crosscheckauth-User-From"`
+}
+
+// accessLog is Traefik's access log for requests to a path.
+func accessLog(t *testing.T, path string) []accessLine {
+	t.Helper()
+
+	var lines []accessLine
+	for each := range strings.SplitSeq(docker(t, "logs", proxyContainer), "\n") {
+		var line accessLine
+		if json.Unmarshal([]byte(each), &line) == nil && line.RequestPath == path {
+			lines = append(lines, line)
+		}
+	}
+
+	return lines
+}
+
+// The proxy's own access log names who is signed in: the name a pass is answered with is copied onto the request, and Traefik logs it there.
+// A request with no key is put down to whoever last signed in from its address, and says the name is from memory.
+func TestTheProxyLogsWhoIsSignedIn(t *testing.T) {
+	live(t)
+	gate(t)
+
+	key := signIn(t, proxy, viewer, "acceptance-laptop")
+
+	// paths no other test asks for, so the lines found are this test's
+	keyed, keyless := as(t).api+"/Items/Counts", "/web/manifest.json"
+
+	// a name the request brings with it is thrown away: only the program's word reaches the log and the server
+	if got := ask(t, proxy, http.MethodGet, keyed, append(as(t).withKey(key), "X-Crosscheckauth-User", "mallory", "X-Crosscheckauth-User-From", "key")...); got.status != http.StatusOK {
+		t.Fatalf("%s with the key: %d", keyed, got.status)
+	}
+	if got := ask(t, proxy, http.MethodGet, keyless, "X-Crosscheckauth-User", "mallory", "X-Crosscheckauth-User-From", "key"); got.status != http.StatusOK {
+		t.Fatalf("%s with no key: %d", keyless, got.status)
+	}
+
+	// Traefik writes its log a moment after it answers
+	var withKey, without []accessLine
+	for range 50 {
+		if withKey, without = accessLog(t, keyed), accessLog(t, keyless); len(withKey) > 0 && len(without) > 0 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	if len(withKey) == 0 || withKey[len(withKey)-1].User != viewer || withKey[len(withKey)-1].From != "key" {
+		t.Errorf("the access log for the request with a key: %+v, want it put down to %s by its key", withKey, viewer)
+	}
+	if len(without) == 0 || without[len(without)-1].User != viewer || without[len(without)-1].From != "memory" {
+		t.Errorf("the access log for the request with no key: %+v, want it put down to %s from memory", without, viewer)
+	}
+}
+
+// A key taken away stops working once it is forgotten, and not before: that wait is the price of answering from memory.
+func TestAKeyTakenAwayStopsWorking(t *testing.T) {
+	live(t)
+	gate(t, "--remember", "3s")
+
+	key := signIn(t, proxy, viewer, "acceptance-tablet")
+	s := as(t)
+
+	if got := ask(t, proxy, http.MethodGet, s.inAddress(s.api+"/Items", key)); got.status != http.StatusOK {
+		t.Fatalf("the key, fresh: %d", got.status)
+	}
+
+	// signing out is asked of the server itself, so the program is told nothing
+	if got, err := request(t, server, http.MethodPost, s.api+"/Sessions/Logout", "", append(s.withKey(key), "Content-Length", "0")...); err != nil || got.status >= http.StatusBadRequest {
+		t.Fatalf("signing out: %d (%v)", got.status, err)
+	}
+
+	if got := ask(t, proxy, http.MethodGet, s.inAddress(subtitlePath(t), key)); got.status != http.StatusOK {
+		t.Errorf("the key just after it was taken away: %d, want it remembered a little longer", got.status)
+	}
+
+	time.Sleep(4 * time.Second)
+
+	if got := ask(t, proxy, http.MethodGet, s.inAddress(subtitlePath(t), key)); got.status != http.StatusUnauthorized {
+		t.Errorf("the key once it is forgotten: %d, want 401", got.status)
+	}
+}
+
+// Made-up keys do not become a flood of questions to the server: after a few the address is turned away unasked.
+func TestMadeUpKeysAreTurnedAway(t *testing.T) {
+	live(t)
+	g := gate(t, "--tries", "4")
+
+	items := as(t).api + "/Items"
+
+	for i := range 4 {
+		if got := ask(t, proxy, http.MethodGet, as(t).inAddress(items, "made-up-key-"+strconv.Itoa(i))); got.status != http.StatusUnauthorized {
+			t.Fatalf("made-up key %d: %d, want 401", i, got.status)
+		}
+	}
+
+	for i := 4; i < 12; i++ {
+		if got := ask(t, proxy, http.MethodGet, as(t).inAddress(items, "made-up-key-"+strconv.Itoa(i))); got.status != http.StatusTooManyRequests {
+			t.Errorf("made-up key %d: %d, want 429", i, got.status)
+		}
+	}
+
+	if asked := strings.Count(g.decisions.String(), "asked=true"); asked != 4 {
+		t.Errorf("the server was asked about %d of 12 made-up keys, want 4", asked)
+	}
+}
+
+// device is the server's record of a device, as an administrator sees it.
+type device struct {
+	Name, AppName, AppVersion string
+}
+
+// devices is the server's record of every device, by the id an app gave for it. Jellyfin lists that as the device's Id; Emby gives a device an id
+// of its own, and lists the app's beside it.
+func devices(t *testing.T) map[string]device {
+	t.Helper()
+
+	var listed struct {
+		Items []struct {
+			device
+
+			ID       string `json:"Id"`
+			Reported string `json:"ReportedDeviceId"`
+		}
+	}
+	asAdmin(t, as(t).api+"/Devices", &listed)
+
+	out := map[string]device{}
+	for _, d := range listed.Items {
+		id := d.Reported
+		if id == "" {
+			id = d.ID
+		}
+		out[id] = d.device
+	}
+
+	return out
+}
+
+// Trying a viewer's key leaves the server's record of their device as it was: the server rewrites that record from whatever a request with
+// the key says of itself, so the program sends it the key and nothing else. Requests that claim to be another app on another device, with
+// alice's key, would otherwise rename her device. The program is asked as the proxy asks it, and not through the proxy, so that its own question
+// is the only request with the key the server sees.
+func TestTryingAKeyLeavesTheDeviceAlone(t *testing.T) {
+	live(t)
+	g := gate(t, "--remember", "1s")
+
+	key := signIn(t, proxy, viewer, "acceptance-television")
+	before := devices(t)
+
+	if _, recorded := before["acceptance-television"]; !recorded {
+		t.Fatalf("the server has no record of the device just signed in on: %v", before)
+	}
+
+	for i := range 3 {
+		for _, headers := range [][]string{
+			{as(t).signIn, as(t).scheme + ` Client="Another App", Device="Another Device", DeviceId="another-device", Version="9.9", Token="` + key + `"`},
+			append(as(t).withKey(key), "X-Emby-Client", "Another App", "X-Emby-Device-Name", "Another Device", "X-Emby-Device-Id", "another-device", "X-Emby-Client-Version", "9.9"),
+		} {
+			asked := slices.Concat(headers, []string{"X-Forwarded-Method", "GET", "X-Forwarded-Uri", as(t).api + "/Items?X-Emby-Device-Name=Another+Device&DeviceId=another-device&try=" + strconv.Itoa(i)})
+			if got := ask(t, "http://"+listen, http.MethodGet, "/", asked...); got.status != http.StatusOK {
+				t.Fatalf("the key was refused: %d", got.status)
+			}
+		}
+		time.Sleep(1100 * time.Millisecond)
+	}
+
+	if tried := strings.Count(g.decisions.String(), "asked=true"); tried < 3 {
+		t.Fatalf("the server was asked about the key %d times, want it asked afresh each round", tried)
+	}
+
+	after := devices(t)
+	if after["acceptance-television"] != before["acceptance-television"] {
+		t.Errorf("the device's record changed from %+v to %+v", before["acceptance-television"], after["acceptance-television"])
+	}
+}
+
+// When the server stops answering, a key it has not judged is refused with a status that does not tell an app its key is bad, a key in
+// memory still passes, and it all recovers when the server does.
+func TestWhenTheServerStopsAnswering(t *testing.T) {
+	live(t)
+
+	if container == "" {
+		t.Skip("no container named to pause")
+	}
+
+	gate(t, "--timeout", "1s")
+
+	known := signIn(t, proxy, viewer, "acceptance-known")
+	unknown := signIn(t, proxy, viewer, "acceptance-unknown")
+
+	// asked of the program itself, as the proxy asks it: with the server stopped the proxy has nothing to pass a request on to
+	asked := func(key string) int {
+		return ask(t, "http://"+listen, http.MethodGet, "/", append(as(t).withKey(key), "X-Forwarded-Method", "GET", "X-Forwarded-Uri", as(t).api+"/Items")...).status
+	}
+
+	if got := asked(known); got != http.StatusOK {
+		t.Fatalf("the key, while the server answers: %d", got)
+	}
+
+	docker(t, "pause", container)
+
+	stopped, remembered := asked(unknown), asked(known)
+
+	docker(t, "unpause", container)
+
+	if stopped != http.StatusServiceUnavailable {
+		t.Errorf("a key the server has not judged, while it does not answer: %d, want 503", stopped)
+	}
+	if remembered != http.StatusOK {
+		t.Errorf("a key in memory, while the server does not answer: %d, want 200", remembered)
+	}
+
+	// the program holds off asking for a moment after a server did not answer
+	time.Sleep(3 * time.Second)
+
+	if got := asked(unknown); got != http.StatusOK {
+		t.Errorf("the same key once the server answers again: %d, want 200", got)
+	}
+}

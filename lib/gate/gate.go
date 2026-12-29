@@ -1,0 +1,394 @@
+// Package gate answers the one question a proxy asks before it passes a request on: may this one through. It finds the key on the request, has
+// the media server itself judge it, and answers yes or no. It holds no users and no keys of its own.
+package gate
+
+import (
+	"context"
+	"net/http"
+	"net/netip"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/katbyte/crosscheckauth/lib/answers"
+	"github.com/katbyte/crosscheckauth/lib/kinds"
+	"github.com/katbyte/go-kt/httpd"
+	"github.com/sirupsen/logrus"
+)
+
+// The headers a pass is answered with, for the proxy to copy onto its log line. Both are on every pass, empty when nobody is named, so that
+// nothing a viewer sends under these names survives.
+const (
+	// UserHeader names who is signed in.
+	UserHeader = "X-Crosscheckauth-User"
+	// UserFromHeader says how the name is known: FromKey or FromMemory.
+	UserFromHeader = "X-Crosscheckauth-User-From"
+
+	// FromKey is a name the server gave for the key on this request.
+	FromKey = "key"
+	// FromMemory is the name last confirmed for the request's address, on a request that named nobody itself. It is a guess for the log and never
+	// a reason to pass.
+	FromMemory = "memory"
+)
+
+// DefaultRememberName is how long an address keeps the name last confirmed for it.
+const DefaultRememberName = time.Hour
+
+// Why a request was passed or refused, as the log and a refusal's body say it.
+const (
+	whyOpen        = "open path"
+	whyAccepted    = "key accepted"
+	whyNoKey       = "no key"
+	whyRefused     = "key refused"
+	whyMalformed   = "malformed key"
+	whyTooMany     = "too many refused keys from this address"
+	whyUnreachable = "server unreachable"
+	whyUnchecking  = "server is not checking keys"
+)
+
+// Options are what a Gate is made with.
+type Options struct {
+	// Kind is the kind of media server in front of which the gate stands.
+	Kind kinds.Kind
+	// Watch passes every request, and logs what would have been refused.
+	Watch bool
+	// PassUnreachable passes a request whose key cannot be judged because the server cannot be asked. Unset, it is refused.
+	PassUnreachable bool
+	// Remember, RememberRefused and Tries are the memory's: see answers.Options.
+	Remember        time.Duration
+	RememberRefused time.Duration
+	Tries           int
+	// RememberName is how long an address keeps the name last confirmed for it; 0 is DefaultRememberName.
+	RememberName time.Duration
+	// Trusted are the proxies between the viewer and the gate whose word on where a request came from is taken.
+	Trusted []netip.Prefix
+	// Decisions is where each decision is written, one line each. It never sees a key.
+	Decisions *logrus.Logger
+	// Log is where trouble is written: a server that cannot be asked, a proxy that leaves out what it should say.
+	Log *logrus.Logger
+	// Now is the clock, for a test; nil is time.Now.
+	Now func() time.Time
+}
+
+// Gate is the handler a proxy asks.
+type Gate struct {
+	o    Options
+	book *answers.Book
+
+	mu    sync.Mutex
+	names map[string]named
+	// unsaid is whether the warning about a proxy that names no address has been given
+	unsaid bool
+
+	// door is what is known of the server's door, with a lock of its own since it is held while the server is asked: see proven
+	doorMu    sync.Mutex
+	door      doorState
+	doorAgain time.Time
+}
+
+// named is the name last confirmed for an address.
+type named struct {
+	user  string
+	until time.Time
+}
+
+type doorState int
+
+const (
+	// doorUntried is a door not yet seen to refuse a made-up key.
+	doorUntried doorState = iota
+	// doorChecks is a door that refused one.
+	doorChecks
+	// doorOpen is a door that took one: nothing it says can be believed.
+	doorOpen
+)
+
+// New makes a Gate.
+func New(o Options) *Gate {
+	if o.RememberName <= 0 {
+		o.RememberName = DefaultRememberName
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+
+	book := answers.New(answers.Options{Ask: o.Kind.Ask, Remember: o.Remember, RememberRefused: o.RememberRefused, Tries: o.Tries, Now: o.Now})
+
+	return &Gate{o: o, book: book, names: map[string]named{}}
+}
+
+// Handler is the gate with a health check beside it at /healthz. Every other path is the proxy's question, whatever path the proxy asks it on.
+func (g *Gate) Handler() http.Handler {
+	mux := http.NewServeMux()
+	httpd.Health(mux)
+	mux.Handle("/", g)
+
+	return mux
+}
+
+// decision is what the gate made of one request.
+type decision struct {
+	pass   bool
+	why    string
+	status int
+	// listed is how the request's path is listed: "open", "unchecked", or "" for a path not on the kind's list
+	listed string
+	found  []string
+	user   string
+	from   string
+	asked  bool
+}
+
+func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	req, said := original(r)
+	if !said {
+		g.warnUnsaid()
+	}
+
+	client := caller(r, g.o.Trusted)
+	d := g.decide(r.Context(), req, client)
+
+	// a request that named nobody itself is put down to whoever was last confirmed at its address
+	if d.user == "" {
+		if user := g.recallName(client); user != "" {
+			d.user, d.from = user, FromMemory
+		}
+	}
+
+	if d.pass || g.o.Watch {
+		w.Header().Set(UserHeader, printable(d.user))
+		w.Header().Set(UserFromHeader, d.from)
+		w.WriteHeader(http.StatusOK)
+	} else {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(d.status)
+		_, _ = w.Write([]byte(d.why + "\n"))
+	}
+
+	g.write(req, client, r.UserAgent(), d)
+}
+
+// decide is whether a request may pass, and why.
+func (g *Gate) decide(ctx context.Context, req *kinds.Request, client string) decision {
+	keys := g.o.Kind.Keys(req)
+	d := decision{found: keys.Found, status: http.StatusUnauthorized}
+
+	if path, listed := g.o.Kind.Path(req); listed {
+		d.listed = "unchecked"
+
+		if path.Open {
+			d.listed = "open"
+			d.pass, d.why = true, whyOpen
+
+			// the server is not asked about a key on a path that needs none, but a key already known still says who this is
+			if said, known := g.book.Recall(keys); known && !keys.None() && said.What == answers.Accepted {
+				g.name(&d, client, said.User)
+			}
+
+			return d
+		}
+	}
+
+	switch {
+	case keys.None():
+		d.why = whyNoKey
+
+		return d
+	case keys.Malformed:
+		d.why = whyMalformed
+
+		return d
+	}
+
+	// memory first: a key already judged needs nothing of the server, whatever state its door is in
+	said, known := g.book.Recall(keys)
+	if !known {
+		if why, status, err := g.proven(ctx); why != "" {
+			if err != nil {
+				g.o.Log.Warnf("the %s server could not be asked about a key: %v", g.o.Kind.Name(), err)
+			}
+
+			d.why, d.status = why, status
+			d.pass = g.o.PassUnreachable && why == whyUnreachable
+
+			return d
+		}
+
+		said = g.book.Of(ctx, client, keys)
+	}
+	d.asked = said.Asked
+
+	switch said.What {
+	case answers.Accepted:
+		d.pass, d.why = true, whyAccepted
+		g.name(&d, client, said.User)
+	case answers.Refused:
+		d.why = whyRefused
+	case answers.TooMany:
+		d.why, d.status = whyTooMany, http.StatusTooManyRequests
+	case answers.Unreachable:
+		if said.Asked {
+			g.o.Log.Warnf("the %s server could not be asked about a key: %v", g.o.Kind.Name(), said.Err)
+		}
+
+		d.why, d.status = whyUnreachable, http.StatusServiceUnavailable
+		d.pass = g.o.PassUnreachable
+	}
+
+	return d
+}
+
+// How long the door is left alone after it could not be tried, and after it was found to take a made-up key.
+const (
+	doorRetry     = 2 * time.Second
+	doorOpenRetry = time.Minute
+)
+
+// proven makes sure the server's door refuses a made-up key before any answer of its is believed: pointed at the wrong address, or at a server
+// that checks nothing, the door would take every key and the gate would pass every request. why is "" for a door that checks. A door that took a
+// made-up key is tried again each minute, in case it was put right.
+func (g *Gate) proven(ctx context.Context) (why string, status int, err error) {
+	g.doorMu.Lock()
+	defer g.doorMu.Unlock()
+
+	now := g.o.Now()
+	if g.door == doorChecks {
+		return "", 0, nil
+	}
+	if now.Before(g.doorAgain) {
+		if g.door == doorOpen {
+			return whyUnchecking, http.StatusServiceUnavailable, nil
+		}
+
+		return whyUnreachable, http.StatusServiceUnavailable, nil
+	}
+
+	// held under the lock, so requests that arrive together make one try between them
+	answer, err := g.o.Kind.Ask(context.WithoutCancel(ctx), g.o.Kind.MadeUp())
+	switch {
+	case err != nil:
+		g.door, g.doorAgain = doorUntried, now.Add(doorRetry)
+
+		return whyUnreachable, http.StatusServiceUnavailable, err
+	case answer.Accepted:
+		g.door, g.doorAgain = doorOpen, now.Add(doorOpenRetry)
+		g.o.Log.Errorf("the %s server accepted a made-up key, so nothing it says of a key can be believed and no key is being accepted: is --server the %s server itself?", g.o.Kind.Name(), g.o.Kind.Name())
+
+		return whyUnchecking, http.StatusServiceUnavailable, nil
+	}
+
+	g.door = doorChecks
+
+	return "", 0, nil
+}
+
+// name puts a user's name on a decision and remembers it for the address.
+func (g *Gate) name(d *decision, client, user string) {
+	if user == "" {
+		return
+	}
+	d.user, d.from = user, FromKey
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	now := g.o.Now()
+	if len(g.names) >= mostNames {
+		for address, n := range g.names {
+			if !now.Before(n.until) {
+				delete(g.names, address)
+			}
+		}
+		// still full of names in date: start over rather than grow without end
+		if len(g.names) >= mostNames {
+			clear(g.names)
+		}
+	}
+
+	g.names[client] = named{user: user, until: now.Add(g.o.RememberName)}
+}
+
+// mostNames is the most addresses a name is kept for.
+const mostNames = 50000
+
+// recallName is the name last confirmed for an address, "" when there is none in date.
+func (g *Gate) recallName(client string) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	n, found := g.names[client]
+	if !found || !g.o.Now().Before(n.until) {
+		return ""
+	}
+
+	return n.user
+}
+
+// warnUnsaid says, once, that the proxy is not telling the gate which request it asks about.
+func (g *Gate) warnUnsaid() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.unsaid {
+		return
+	}
+	g.unsaid = true
+
+	g.o.Log.Warnf("the proxy did not say which request it was asking about, so no path can be told from another and no key in an address is seen: it should send %s and %s", methodHeaders[0], addressHeaders[0])
+}
+
+// The longest a path and an app's name are written in the log.
+const (
+	maxPathLogged  = 512
+	maxAgentLogged = 256
+)
+
+// write logs one decision. Where each key was found is logged, and never a key: the address is logged without what follows its "?".
+func (g *Gate) write(req *kinds.Request, client, agent string, d decision) {
+	key := "nowhere"
+	if len(d.found) > 0 {
+		key = strings.Join(d.found, ", ")
+	}
+
+	fields := logrus.Fields{"client": client, "method": req.Method, "path": cut(req.Path, maxPathLogged), "key": key, "why": d.why, "asked": d.asked}
+	if d.listed != "" {
+		fields["listed"] = d.listed
+	}
+	if d.user != "" {
+		fields["user"], fields["user_from"] = d.user, d.from
+	}
+	if agent != "" {
+		fields["agent"] = cut(agent, maxAgentLogged)
+	}
+
+	line := g.o.Decisions.WithFields(fields)
+	switch {
+	case d.pass:
+		line.Info("pass")
+	case g.o.Watch:
+		line.Warn("would refuse")
+	default:
+		line.Warn("refuse")
+	}
+}
+
+// cut is text no longer than most bytes.
+func cut(text string, most int) string {
+	if len(text) <= most {
+		return text
+	}
+
+	return text[:most] + "..."
+}
+
+// printable is a name fit for a header: anything that would end the header early is made a space.
+func printable(name string) string {
+	return strings.Map(func(r rune) rune {
+		if r < ' ' || r == 0x7f {
+			return ' '
+		}
+
+		return r
+	}, name)
+}
