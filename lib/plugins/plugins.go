@@ -37,10 +37,10 @@ type Plugin interface {
 	MadeUp() Keys
 	// Ask tries keys on the server's door. An error is a server that could not be asked, never a refusal.
 	Ask(ctx context.Context, keys Keys) (Answer, error)
-	// Path is the listed path a request is for, if it is for one.
-	Path(r *Request) (Path, bool)
-	// Paths is every listed path, for the paths command and the docs.
-	Paths() []Path
+	// Rule is the rule a request comes under, if it comes under one.
+	Rule(r *Request) (Rule, bool)
+	// Rules is every rule, for the paths command and the docs.
+	Rules() []Rule
 }
 
 // Request is the request a proxy asks about, as the viewer sent it.

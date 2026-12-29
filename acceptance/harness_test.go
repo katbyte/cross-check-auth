@@ -338,8 +338,8 @@ func subtitlePath(t *testing.T) string {
 	return "/Videos/" + id + "/" + source + "/Subtitles/" + strconv.Itoa(subtitle) + "/Stream.srt"
 }
 
-// unchecked is the addresses the server under test answers without checking the key, for the one film it holds: one for each listed path that
-// can be asked for without a tuner.
+// unchecked is the addresses the server under test answers without checking the key, for the one film it holds: one for each path its
+// plug-in's README names that can be asked for without a tuner.
 func unchecked(t *testing.T) []string {
 	t.Helper()
 

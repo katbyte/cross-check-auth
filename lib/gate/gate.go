@@ -27,7 +27,7 @@ const (
 	// FromKey is a name the server gave for the key on this request.
 	FromKey = "key"
 	// FromMemory is the name last confirmed for the request's address, on a request that named nobody itself. It is a guess for the log, and a
-	// reason to pass only on a bypass path: see plugins.Path.
+	// reason to pass only on a bypass path: see plugins.Bypass.
 	FromMemory = "memory"
 )
 
@@ -68,7 +68,7 @@ type Options struct {
 	Tries           int
 	// RememberName is how long an address keeps the name last confirmed for it; 0 is DefaultRememberName.
 	RememberName time.Duration
-	// Bypass is how long after a key was accepted from an address that address may ask a bypass path without one: see plugins.Path. 0 is never.
+	// Bypass is how long after a key was accepted from an address that address may ask a bypass path without one: see plugins.Bypass. 0 is never.
 	Bypass time.Duration
 	// Grace is how long after starting a bypass path is passed without a key from any address, while the gate learns again who is signed in
 	// where: an app mid-stream would otherwise lose pieces until its next request with a key. It is skipped when State was read back. 0 is
@@ -159,9 +159,9 @@ type decision struct {
 	pass   bool
 	why    string
 	status int
-	// bypassed is a pass given for the address alone: see plugins.Path
+	// bypassed is a pass given for the address alone: see plugins.Bypass
 	bypassed bool
-	// listed is how the request's path is listed: "open", "bypass", "unchecked", or "" for a path not on the kind's list
+	// listed is how the request's path is listed: "open", "bypass", or "" for a path not on the kind's list
 	listed string
 	found  []string
 	user   string
@@ -210,10 +210,11 @@ func (g *Gate) decide(ctx context.Context, req *plugins.Request, client string) 
 	keys := g.o.Kind.Keys(req)
 	d := decision{found: keys.Found, status: http.StatusUnauthorized}
 
-	if path, listed := g.o.Kind.Path(req); listed {
-		switch {
-		case path.Open:
-			d.listed = "open"
+	if rule, listed := g.o.Kind.Rule(req); listed {
+		d.listed = rule.Pass.String()
+
+		switch rule.Pass {
+		case plugins.Open:
 			d.pass, d.why = true, whyOpen
 
 			// the server is not asked about a key on a path that needs none, but a key already known still says who this is
@@ -222,9 +223,7 @@ func (g *Gate) decide(ctx context.Context, req *plugins.Request, client string) 
 			}
 
 			return d
-		case path.Bypass:
-			d.listed = "bypass"
-
+		case plugins.Bypass:
 			// an app in use asks these bare, between requests that carry its key. A request that does bring a key has it judged as usual
 			if user := g.lately(client); user != "" && keys.None() {
 				d.pass, d.bypassed, d.why = true, true, whyUserIP
@@ -239,8 +238,6 @@ func (g *Gate) decide(ctx context.Context, req *plugins.Request, client string) 
 
 				return d
 			}
-		default:
-			d.listed = "unchecked"
 		}
 	}
 

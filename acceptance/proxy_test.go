@@ -13,14 +13,14 @@ import (
 )
 
 // The reason the program exists, checked against the real server: asked directly, it hands over what is at each of these paths to anyone, with
-// no key or with a made-up one. When this fails the server has started checking, and the kind's list of paths wants changing.
+// no key or with a made-up one. When this fails the server has started checking, and the plug-in's README wants changing.
 func TestTheServerAnswersItsUncheckedPathsWithoutAKey(t *testing.T) {
 	live(t)
 
 	for _, path := range unchecked(t) {
 		for what, address := range map[string]string{"no key": path, "a made-up key": as(t).inAddress(path, madeUp)} {
 			if got := ask(t, server, http.MethodGet, address); got.status != http.StatusOK || !handedOver(path, got) {
-				t.Errorf("%s with %s, asked of the server itself: %d and %d bytes, want what is there. If the server now checks this path, take it off the list", path, what, got.status, len(got.body))
+				t.Errorf("%s with %s, asked of the server itself: %d and %d bytes, want what is there. If the server now checks this path, take it out of the plug-in's README", path, what, got.status, len(got.body))
 			}
 		}
 	}
@@ -184,7 +184,7 @@ func TestWatchingRefusesNothing(t *testing.T) {
 		}
 	}
 
-	for _, part := range []string{`msg="would refuse"`, `why="no key"`, "key=nowhere", "listed=unchecked", "method=GET"} {
+	for _, part := range []string{`msg="would refuse"`, `why="no key"`, "key=nowhere", "method=GET"} {
 		if !strings.Contains(line, part) {
 			t.Errorf("the decision lacks %s: %s", part, line)
 		}

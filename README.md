@@ -60,7 +60,7 @@ Or build it from source with `go install github.com/katbyte/cross-check-auth@lat
 3. Read what it logs. Watching, it passes everything and says what it would have refused:
 
    ```text
-   level=warning msg="would refuse" asked=false client=203.0.113.9 key=nowhere listed=unchecked method=GET path=/Videos/6/mediasource_6/Subtitles/2/Stream.srt why="no key"
+   level=warning msg="would refuse" asked=false client=203.0.113.9 key=nowhere method=GET path=/Videos/6/mediasource_6/Subtitles/2/Stream.srt why="no key"
    ```
 
 4. Take `--watch` off to enforce.
@@ -82,7 +82,7 @@ A refusal names nobody, since it goes back to whoever asked. It carries `X-Cross
 
 ## Which paths
 
-`cross-check-auth paths --kind emby` lists the paths the server does not check, and the few that carry no key by their nature, such as signing in. Send every request past cross-check-auth, not only the listed ones: [why](docs/proxies.md#send-every-request-not-a-list).
+`cross-check-auth paths --kind emby` lists the few paths passed with no key, such as signing in. Every other path needs a key the server accepts. Send every request past cross-check-auth: [why](docs/proxies.md#send-every-request-not-a-list).
 
 ## Settings
 

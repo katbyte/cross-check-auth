@@ -67,7 +67,7 @@ func New(o Options) *Emby {
 	client.Timeout = timeout
 	client.CheckRedirect = httpc.RefuseRedirects("the server's address should be the Emby server itself, not something that sends requests on elsewhere")
 
-	return &Emby{server: o.Server, client: client, table: plugins.NewTable(paths...)}
+	return &Emby{server: o.Server, client: client, table: plugins.NewTable(rules...)}
 }
 
 func (*Emby) Name() string { return Name }
@@ -263,11 +263,11 @@ func (e *Emby) viewer(ctx context.Context, keys plugins.Keys) bool {
 	return err == nil && status == http.StatusForbidden
 }
 
-// Path is the listed path a request is for. Emby reads a path in any case and under an optional /emby or /mediabrowser, so those are taken off
+// Rule is the rule a request comes under. Emby reads a path in any case and under an optional /emby or /mediabrowser, so those are taken off
 // first; any other way of writing a path is left unlisted.
-func (e *Emby) Path(r *plugins.Request) (plugins.Path, bool) {
+func (e *Emby) Rule(r *plugins.Request) (plugins.Rule, bool) {
 	if !plugins.Plain(r.Path) {
-		return plugins.Path{}, false
+		return plugins.Rule{}, false
 	}
 
 	path := strings.ToLower(r.Path)
@@ -285,4 +285,4 @@ func (e *Emby) Path(r *plugins.Request) (plugins.Path, bool) {
 	return e.table.Match(r.Method, path)
 }
 
-func (e *Emby) Paths() []plugins.Path { return e.table.Paths() }
+func (e *Emby) Rules() []plugins.Rule { return e.table.Rules() }

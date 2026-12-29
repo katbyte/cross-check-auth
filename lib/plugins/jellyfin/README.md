@@ -2,9 +2,9 @@
 
 `--kind jellyfin`. Measured against Jellyfin 12.4, not taken from its documentation.
 
-## Paths Jellyfin answers without checking the key
+## What Jellyfin answers without checking the key
 
-A proxy that sends only some paths past cross-check-auth must send these. `cross-check-auth paths --kind jellyfin` prints the same list.
+Examples, as measured. cross-check-auth holds no list of them: sent every request, it asks for a key on everything but the paths further down.
 
 **Jellyfin sends the film, episode or track itself to anyone who has its id, with no key or with a made-up one.**
 

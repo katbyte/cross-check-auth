@@ -57,10 +57,10 @@ Complete documentation is available at https://github.com/katbyte/cross-check-au
 
 	root.AddCommand(&cobra.Command{
 		Use:   "paths",
-		Short: "List the paths a kind of server treats in a way of its own",
-		Long: `Lists, for the kind of server --kind names, the paths it answers without checking the key,
-which are the ones a proxy must send past cross-check-auth, and the paths that carry no key by
-their nature, which cross-check-auth passes without one. Each comes with why.`,
+		Short: "List the paths of a kind of server that are passed with no key",
+		Long: `Lists, for the kind of server --kind names, the paths cross-check-auth passes with no key:
+those that carry none by their nature, such as signing in, and those an app asks for with no key
+while it is in use. Each comes with why. Every other path needs a key the server accepts.`,
 		Args:          cobra.NoArgs,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -85,32 +85,31 @@ their nature, which cross-check-auth passes without one. Each comes with why.`,
 	return root
 }
 
-// listed is a kind's paths as the paths command prints them: those the server does not check, those an app in use asks for bare, then those
-// that need no key, each under its reason. A list with nothing in it is left out.
+// listed is a kind's paths as the paths command prints them: those an app in use asks for bare, then those that need no key, each under its
+// reason. A list with nothing in it is left out.
 func listed(kind plugins.Plugin) string {
 	var out strings.Builder
 
 	// the methods are a column as wide as the longest of them
 	width := 0
-	for _, p := range kind.Paths() {
+	for _, p := range kind.Rules() {
 		width = max(width, len(strings.Join(p.Methods, ", ")))
 	}
 
 	for _, part := range []struct {
 		title string
-		holds func(plugins.Path) bool
+		holds func(plugins.Rule) bool
 	}{
-		{"Paths the " + kind.Name() + " server answers without checking the key. Send these past cross-check-auth:", func(p plugins.Path) bool { return !p.Open && !p.Bypass }},
-		{"Paths an app asks for with no key while it is in use. cross-check-auth passes these without one only from an address a key was accepted from a little while before:", func(p plugins.Path) bool { return p.Bypass }},
-		{"Paths that carry no key by their nature. cross-check-auth passes these without one:", func(p plugins.Path) bool { return p.Open }},
+		{"Paths an app asks for with no key while it is in use. cross-check-auth passes these without one only from an address a key was accepted from a little while before:", func(p plugins.Rule) bool { return p.Pass == plugins.Bypass }},
+		{"Paths that carry no key by their nature. cross-check-auth passes these without one:", func(p plugins.Rule) bool { return p.Pass == plugins.Open }},
 	} {
-		if !slices.ContainsFunc(kind.Paths(), part.holds) {
+		if !slices.ContainsFunc(kind.Rules(), part.holds) {
 			continue
 		}
 		out.WriteString(part.title + "\n")
 
 		why := ""
-		for _, p := range kind.Paths() {
+		for _, p := range kind.Rules() {
 			if !part.holds(p) {
 				continue
 			}
@@ -123,7 +122,7 @@ func listed(kind plugins.Plugin) string {
 			if len(p.Methods) > 0 {
 				methods = strings.Join(p.Methods, ", ")
 			}
-			fmt.Fprintf(&out, "    %-*s  %s\n", width, methods, p.Template)
+			fmt.Fprintf(&out, "    %-*s  %s\n", width, methods, p.Path)
 		}
 		out.WriteString("\n")
 	}

@@ -7,42 +7,61 @@ import (
 	"strings"
 )
 
-// Path is a path of the server the gate treats in a way of its own, and why.
-type Path struct {
-	// Methods are the methods it is for: every method when empty.
-	Methods []string
-	// Template is the path as the server's own documentation writes it, /Videos/{Id}/Subtitles/{Index}/Stream.{Format}. Each {Name} stands for part
-	// of one segment, and a closing /* for everything below.
-	Template string
-	// Open is a path that carries no key by its nature, such as the sign-in call, and is passed without one. A path that is not open is one the
-	// server answers without checking the key: the reason to put the gate in front of it.
-	Open bool
+// Pass is who a listed path is passed for with no key.
+type Pass int
+
+const (
+	// Open is a path that carries no key by its nature, such as the sign-in call. It is passed without one from anywhere.
+	Open Pass = iota + 1
 	// Bypass is a path an app asks for with no key while it is in use, such as each piece of a stream it is playing. It is passed without one
 	// only from an address a key was accepted from a little while before. From anywhere else it needs a key like any other path.
-	Bypass bool
+	Bypass
+)
+
+// String is the word the log and the paths command use for it.
+func (p Pass) String() string {
+	switch p {
+	case Open:
+		return "open"
+	case Bypass:
+		return "bypass"
+	default:
+		return ""
+	}
+}
+
+// Rule is a path of the server the gate passes with no key, and why. Every other path needs a key the server accepts, so nothing else is listed.
+type Rule struct {
+	// Methods are the methods it is for: every method when empty.
+	Methods []string
+	// Path is the path as the server's own documentation writes it, /Videos/{Id}/hls1/{PlaylistId}/{SegmentId}.{SegmentContainer}. Each {Name}
+	// stands for part of one segment, and a closing /* for everything below.
+	Path string
+	// Pass is who it is passed for: Open or Bypass.
+	Pass Pass
 	// Why says so in a sentence.
 	Why string
 }
 
-// Table finds the listed path a request is for.
+// Table finds the rule a request comes under.
 type Table struct {
-	paths    []Path
+	rules    []Rule
 	patterns []*regexp.Regexp
 }
 
 // placeholder is a {Name} in a template.
 var placeholder = regexp.MustCompile(`\{[A-Za-z]+\}`)
 
-// NewTable reads a kind's paths. A template that cannot be read is a mistake in the program, so it panics.
-func NewTable(paths ...Path) *Table {
-	t := &Table{paths: paths}
-	for _, p := range paths {
-		template, below := strings.CutSuffix(p.Template, "/*")
+// NewTable reads a kind's rules. A template that cannot be read, or a path that is neither open nor a bypass, is a mistake in the program, so it panics.
+func NewTable(rules ...Rule) *Table {
+	t := &Table{rules: rules}
+	for _, p := range rules {
+		template, below := strings.CutSuffix(p.Path, "/*")
 		if !strings.HasPrefix(template, "/") && template != "" {
-			panic(fmt.Sprintf("plugins: the path %q does not start with a /", p.Template))
+			panic(fmt.Sprintf("plugins: the path %q does not start with a /", p.Path))
 		}
-		if p.Open && p.Bypass {
-			panic(fmt.Sprintf("plugins: the path %q is both open and a bypass", p.Template))
+		if p.Pass != Open && p.Pass != Bypass {
+			panic(fmt.Sprintf("plugins: the path %q does not say whether it is open or a bypass", p.Path))
 		}
 
 		var pattern strings.Builder
@@ -70,13 +89,13 @@ func NewTable(paths ...Path) *Table {
 	return t
 }
 
-// Paths is every path in the table.
-func (t *Table) Paths() []Path { return slices.Clone(t.paths) }
+// Rules is every rule in the table.
+func (t *Table) Rules() []Rule { return slices.Clone(t.rules) }
 
-// Match finds the listed path for a method and a path. The path must already be plain and in lower case: see Plain.
-func (t *Table) Match(method, path string) (Path, bool) {
+// Match finds the rule for a method and a path. The path must already be plain and in lower case: see Plain.
+func (t *Table) Match(method, path string) (Rule, bool) {
 	for i, pattern := range t.patterns {
-		p := t.paths[i]
+		p := t.rules[i]
 		if len(p.Methods) > 0 && !slices.Contains(p.Methods, strings.ToUpper(method)) {
 			continue
 		}
@@ -85,7 +104,7 @@ func (t *Table) Match(method, path string) (Path, bool) {
 		}
 	}
 
-	return Path{}, false
+	return Rule{}, false
 }
 
 // Plain reports whether a path is written the plain way: nothing encoded, no empty or dot segments, no odd characters. A server may read a path

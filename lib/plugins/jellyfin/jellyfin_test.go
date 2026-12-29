@@ -332,9 +332,9 @@ func TestAQuestionGivenUpOnIsAnError(t *testing.T) {
 	}
 }
 
-// Every listed path is found however Jellyfin is known to be asked for it by an app: in any case, and under the base path the server is set up
+// Every open path is found however Jellyfin is known to be asked for it by an app: in any case, and under the base path the server is set up
 // with or without it.
-func TestListedPathsAreFound(t *testing.T) {
+func TestOpenPathsAreFound(t *testing.T) {
 	t.Parallel()
 
 	plain := jellyfin.New(jellyfin.Options{Server: must(url.Parse("http://jellyfin:8096"))})
@@ -343,45 +343,33 @@ func TestListedPathsAreFound(t *testing.T) {
 	for _, c := range []struct {
 		kind         *jellyfin.Jellyfin
 		method, path string
-		open         bool
 	}{
-		{plain, "GET", "/Videos/714a26a0fc1a4a3a5b785faa3d0ea6fd/stream", false},
-		{plain, "GET", "/Videos/714a26a0fc1a4a3a5b785faa3d0ea6fd/stream.mkv", false},
-		{plain, "HEAD", "/videos/714a26a0fc1a4a3a5b785faa3d0ea6fd/STREAM.MKV", false},
-		{plain, "GET", "/Audio/714a26a0fc1a4a3a5b785faa3d0ea6fd/stream", false},
-		{plain, "GET", "/Audio/714a26a0fc1a4a3a5b785faa3d0ea6fd/stream.mp3", false},
-		{plain, "GET", "/Videos/714a/714a/Subtitles/0/Stream.srt", false},
-		{plain, "GET", "/Videos/714a/714a/Subtitles/0/0/Stream.vtt", false},
-		{plain, "GET", "/LiveTv/LiveRecordings/abc/stream", false},
-		{plain, "GET", "/LiveTv/LiveStreamFiles/abc/stream.ts", false},
-		{based, "GET", "/media/Videos/714a/stream", false},
-		{based, "GET", "/Videos/714a/stream", false},
-		{plain, "GET", "/", true},
-		{plain, "GET", "/web/index.html", true},
-		{plain, "GET", "/web/main.jellyfin.bundle.js", true},
-		{based, "GET", "/media", true},
-		{based, "GET", "/MEDIA/web/index.html", true},
-		{plain, "GET", "/System/Info/Public", true},
-		{plain, "GET", "/system/ping", true},
-		{plain, "POST", "/System/Ping", true},
-		{plain, "GET", "/Users/Public", true},
-		{plain, "GET", "/Branding/Configuration", true},
-		{plain, "GET", "/Branding/Css.css", true},
-		{plain, "GET", "/Branding/Splashscreen", true},
-		{plain, "GET", "/QuickConnect/Enabled", true},
-		{plain, "POST", "/QuickConnect/Initiate", true},
-		{plain, "GET", "/QuickConnect/Connect", true},
-		{plain, "POST", "/Users/AuthenticateByName", true},
-		{plain, "POST", "/users/authenticatebyname", true},
-		{plain, "POST", "/Users/AuthenticateWithQuickConnect", true},
-		{plain, "POST", "/Users/ForgotPassword", true},
-		{plain, "POST", "/Users/ForgotPassword/Pin", true},
-		{plain, "GET", "/health", true},
-		{plain, "OPTIONS", "/Items/714a/PlaybackInfo", true},
+		{plain, "GET", "/"},
+		{plain, "GET", "/web/index.html"},
+		{plain, "GET", "/web/main.jellyfin.bundle.js"},
+		{based, "GET", "/media"},
+		{based, "GET", "/MEDIA/web/index.html"},
+		{plain, "GET", "/System/Info/Public"},
+		{plain, "GET", "/system/ping"},
+		{plain, "POST", "/System/Ping"},
+		{plain, "GET", "/Users/Public"},
+		{plain, "GET", "/Branding/Configuration"},
+		{plain, "GET", "/Branding/Css.css"},
+		{plain, "GET", "/Branding/Splashscreen"},
+		{plain, "GET", "/QuickConnect/Enabled"},
+		{plain, "POST", "/QuickConnect/Initiate"},
+		{plain, "GET", "/QuickConnect/Connect"},
+		{plain, "POST", "/Users/AuthenticateByName"},
+		{plain, "POST", "/users/authenticatebyname"},
+		{plain, "POST", "/Users/AuthenticateWithQuickConnect"},
+		{plain, "POST", "/Users/ForgotPassword"},
+		{plain, "POST", "/Users/ForgotPassword/Pin"},
+		{plain, "GET", "/health"},
+		{plain, "OPTIONS", "/Items/714a/PlaybackInfo"},
 	} {
-		path, listed := c.kind.Path(request(c.method, c.path))
-		if !listed || path.Open != c.open {
-			t.Errorf("%s %s: listed %v, open %v; want listed, open %v", c.method, c.path, listed, path.Open, c.open)
+		rule, listed := c.kind.Rule(request(c.method, c.path))
+		if !listed || rule.Pass != plugins.Open {
+			t.Errorf("%s %s: listed %v as %q; want listed as open", c.method, c.path, listed, rule.Pass)
 		}
 	}
 }
@@ -402,6 +390,11 @@ func TestNothingElseIsListed(t *testing.T) {
 		{plain, "GET", "/Users/Me"},
 		{plain, "GET", "/System/Info"},
 		{plain, "GET", "/Videos/714a/master.m3u8"},
+		{plain, "GET", "/Videos/714a/stream"},
+		{plain, "GET", "/Videos/714a/stream.mkv"},
+		{plain, "GET", "/Audio/714a/stream.mp3"},
+		{plain, "GET", "/Videos/714a/714a/Subtitles/0/Stream.srt"},
+		{based, "GET", "/media/Videos/714a/stream"},
 		{plain, "GET", "/Items/714a/Images/Primary"},
 		{plain, "GET", "/Items/714a/Download"},
 		{plain, "GET", "/Users/AuthenticateByName"},
@@ -430,8 +423,8 @@ func TestNothingElseIsListed(t *testing.T) {
 		{based, "GET", "/mediaweb/index.html"},
 		{based, "GET", "/mediafoo"},
 	} {
-		if path, listed := c.kind.Path(request(c.method, c.path)); listed {
-			t.Errorf("%s %q is listed (open: %v), want it to need a key like any other path", c.method, c.path, path.Open)
+		if rule, listed := c.kind.Rule(request(c.method, c.path)); listed {
+			t.Errorf("%s %q is listed as %q, want it to need a key like any other path", c.method, c.path, rule.Pass)
 		}
 	}
 }
@@ -441,8 +434,8 @@ func TestThePathsListIsSound(t *testing.T) {
 	t.Parallel()
 
 	seen := map[string]bool{}
-	for _, p := range jellyfin.New(jellyfin.Options{}).Paths() {
-		at := strings.Join(p.Methods, ",") + " " + strings.ToLower(p.Template)
+	for _, p := range jellyfin.New(jellyfin.Options{}).Rules() {
+		at := strings.Join(p.Methods, ",") + " " + strings.ToLower(p.Path)
 		if seen[at] {
 			t.Errorf("%s is listed twice", at)
 		}

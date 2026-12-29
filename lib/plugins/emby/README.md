@@ -2,9 +2,9 @@
 
 `--kind emby`. Measured against Emby 4.10 and 4.11, not taken from its documentation.
 
-## Paths Emby answers without checking the key
+## What Emby answers without checking the key
 
-A proxy that sends only some paths past cross-check-auth must send these. `cross-check-auth paths --kind emby` prints the same list.
+Examples, as measured. cross-check-auth holds no list of them: sent every request, it asks for a key on everything but the paths further down.
 
 **Emby sends a subtitle to anyone who asks, with no key or with a made-up one.**
 
@@ -30,6 +30,7 @@ An app asks for these with no key while it is in use. They are passed without on
 **An app asks for a picture with no key.**
 
 - `/Items/{Id}/Images/{Type}` (GET, HEAD)
+- `/Items/{Id}/Images/{Type}/{Index}` (GET, HEAD)
 
 ## Paths that need no key
 
@@ -39,6 +40,10 @@ Passed without one, and only when written plainly: any other spelling needs a ke
 
 - `/` (GET, HEAD)
 - `/web/*` (GET, HEAD)
+
+**The icon a browser asks for by itself, to show beside the page's name.**
+
+- `/favicon.ico` (GET, HEAD)
 
 **An app asks this before sign-in, to find the server and draw its sign-in screen.**
 

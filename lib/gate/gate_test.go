@@ -244,7 +244,7 @@ func TestWatchingPassesEverythingAndSaysWhatItWouldRefuse(t *testing.T) {
 			t.Errorf("%s: %d while watching, want 200", what, got.status)
 		}
 
-		for _, part := range []string{c.says, c.why, c.key, "listed=unchecked", "client=" + stranger, "method=GET", "path=" + subtitle} {
+		for _, part := range []string{c.says, c.why, c.key, "client=" + stranger, "method=GET", "path=" + subtitle} {
 			if !strings.Contains(s.last(), part) {
 				t.Errorf("%s: the log lacks %s: %s", what, part, s.last())
 			}

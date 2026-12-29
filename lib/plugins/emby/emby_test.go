@@ -312,41 +312,35 @@ func TestAQuestionGivenUpOnIsAnError(t *testing.T) {
 	}
 }
 
-// Every listed path is found however Emby is known to be asked for it by an app: in any case, and under /emby or /mediabrowser.
-func TestListedPathsAreFound(t *testing.T) {
+// Every open path is found however Emby is known to be asked for it by an app: in any case, and under /emby or /mediabrowser.
+func TestOpenPathsAreFound(t *testing.T) {
 	t.Parallel()
 
 	kind := emby.New(emby.Options{})
 
 	for _, c := range []struct {
 		method, path string
-		open         bool
 	}{
-		{"GET", "/Videos/6/mediasource_6/Subtitles/2/Stream.srt", false},
-		{"GET", "/Videos/6/mediasource_6/Subtitles/2/0/Stream.vtt", false},
-		{"GET", "/Items/6/mediasource_6/Subtitles/2/Stream.srt", false},
-		{"GET", "/Items/6/mediasource_6/Subtitles/2/0/Stream.js", false},
-		{"HEAD", "/emby/videos/6/mediasource_6/subtitles/2/stream.srt", false},
-		{"GET", "/mediabrowser/VIDEOS/6/mediasource_6/SUBTITLES/2/STREAM.SRT", false},
-		{"GET", "/", true},
-		{"GET", "/emby", true},
-		{"GET", "/web/index.html", true},
-		{"GET", "/emby/web/modules/emby-apiclient/connectionmanager.js", true},
-		{"GET", "/emby/system/info/public", true},
-		{"GET", "/System/Ping", true},
-		{"GET", "/emby/users/public", true},
-		{"GET", "/emby/Branding/Configuration", true},
-		{"GET", "/emby/Branding/Css.css", true},
-		{"POST", "/emby/Users/AuthenticateByName", true},
-		{"POST", "/Users/authenticatebyname", true},
-		{"POST", "/Users/ForgotPassword", true},
-		{"POST", "/Users/ForgotPassword/Pin", true},
-		{"GET", "/Connect/Exchange", true},
-		{"OPTIONS", "/emby/Items/6/PlaybackInfo", true},
+		{"GET", "/"},
+		{"GET", "/emby"},
+		{"GET", "/web/index.html"},
+		{"GET", "/favicon.ico"},
+		{"GET", "/emby/web/modules/emby-apiclient/connectionmanager.js"},
+		{"GET", "/emby/system/info/public"},
+		{"GET", "/System/Ping"},
+		{"GET", "/emby/users/public"},
+		{"GET", "/emby/Branding/Configuration"},
+		{"GET", "/emby/Branding/Css.css"},
+		{"POST", "/emby/Users/AuthenticateByName"},
+		{"POST", "/Users/authenticatebyname"},
+		{"POST", "/Users/ForgotPassword"},
+		{"POST", "/Users/ForgotPassword/Pin"},
+		{"GET", "/Connect/Exchange"},
+		{"OPTIONS", "/emby/Items/6/PlaybackInfo"},
 	} {
-		path, listed := kind.Path(request(c.method, c.path))
-		if !listed || path.Open != c.open {
-			t.Errorf("%s %s: listed %v, open %v; want listed, open %v", c.method, c.path, listed, path.Open, c.open)
+		rule, listed := kind.Rule(request(c.method, c.path))
+		if !listed || rule.Pass != plugins.Open {
+			t.Errorf("%s %s: listed %v as %q; want listed as open", c.method, c.path, listed, rule.Pass)
 		}
 	}
 }
@@ -364,15 +358,18 @@ func TestBypassPathsAreFound(t *testing.T) {
 		{"GET", "/emby/videos/42/hls1/main/900.ts", true},
 		{"HEAD", "/Videos/6/hls1/main/0.ts", true},
 		{"GET", "/emby/Items/6/Images/Primary", true},
+		{"GET", "/emby/Items/6/Images/Chapter/3", true},
+		{"GET", "/emby/Items/6/Images/Backdrop/0", true},
+		{"GET", "/emby/Items/6/Images/Chapter/3/more", false},
 		{"POST", "/emby/videos/6/hls1/main/900.ts", false},
 		{"GET", "/emby/videos/6/hls1/main/900.ts/more", false},
 		{"GET", "/emby/videos/6/hls1/main", false},
 		{"DELETE", "/emby/Items/6/Images/Primary", false},
 		{"GET", "/emby/videos/6/hls1/main/../../../../Items", false},
 	} {
-		path, listed := kind.Path(request(c.method, c.path))
-		if listed != c.bypass || path.Bypass != c.bypass || path.Open {
-			t.Errorf("%s %s: listed %v, bypass %v, open %v; want bypass %v and never open", c.method, c.path, listed, path.Bypass, path.Open, c.bypass)
+		rule, listed := kind.Rule(request(c.method, c.path))
+		if listed != c.bypass || (rule.Pass == plugins.Bypass) != c.bypass {
+			t.Errorf("%s %s: listed %v as %q; want bypass %v and never open", c.method, c.path, listed, rule.Pass, c.bypass)
 		}
 	}
 }
@@ -389,7 +386,11 @@ func TestNothingElseIsListed(t *testing.T) {
 		{"GET", "/Sessions"},
 		{"GET", "/Users/Query"},
 		{"GET", "/Videos/6/stream.mkv"},
-		{"GET", "/Items/6/Images/Primary/0"},
+		{"GET", "/Videos/6/mediasource_6/Subtitles/2/Stream.srt"},
+		{"GET", "/Items/6/mediasource_6/Subtitles/2/0/Stream.vtt"},
+		{"GET", "/Items/6/Images/Primary/0/more"},
+		{"GET", "/favicon.ico/more"},
+		{"POST", "/favicon.ico"},
 		{"GET", "/Users/AuthenticateByName"},
 		{"DELETE", "/web/index.html"},
 		{"POST", "/web/index.html"},
@@ -415,8 +416,8 @@ func TestNothingElseIsListed(t *testing.T) {
 		{"GET", "/embyweb/index.html"},
 		{"GET", "/embyfoo"},
 	} {
-		if path, listed := kind.Path(request(c.method, c.path)); listed {
-			t.Errorf("%s %q is listed (open: %v), want it to need a key like any other path", c.method, c.path, path.Open)
+		if rule, listed := kind.Rule(request(c.method, c.path)); listed {
+			t.Errorf("%s %q is listed as %q, want it to need a key like any other path", c.method, c.path, rule.Pass)
 		}
 	}
 }
@@ -426,8 +427,8 @@ func TestThePathsListIsSound(t *testing.T) {
 	t.Parallel()
 
 	seen := map[string]bool{}
-	for _, p := range emby.New(emby.Options{}).Paths() {
-		at := strings.Join(p.Methods, ",") + " " + strings.ToLower(p.Template)
+	for _, p := range emby.New(emby.Options{}).Rules() {
+		at := strings.Join(p.Methods, ",") + " " + strings.ToLower(p.Path)
 		if seen[at] {
 			t.Errorf("%s is listed twice", at)
 		}

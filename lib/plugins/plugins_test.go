@@ -108,17 +108,17 @@ func TestPlain(t *testing.T) {
 	}
 }
 
-// A path is open to everyone or a bypass for a known address, never both.
-func TestAPathIsNotBothOpenAndABypass(t *testing.T) {
+// A path that does not say whether it is open or a bypass would change nothing, so it is a mistake to list one.
+func TestAPathSaysWhetherItIsOpenOrABypass(t *testing.T) {
 	t.Parallel()
 
 	defer func() {
 		if recover() == nil {
-			t.Error("a path that is both open and a bypass was taken")
+			t.Error("a path that is neither open nor a bypass was taken")
 		}
 	}()
 
-	plugins.NewTable(plugins.Path{Template: "/x", Open: true, Bypass: true, Why: "both"})
+	plugins.NewTable(plugins.Rule{Path: "/x", Why: "neither"})
 }
 
 // A template matches the paths it stands for and no others: each {Name} is part of one segment, a closing /* is everything below, the case of
@@ -127,11 +127,11 @@ func TestTableMatch(t *testing.T) {
 	t.Parallel()
 
 	table := plugins.NewTable(
-		plugins.Path{Methods: []string{"GET", "HEAD"}, Template: "/Videos/{Id}/Subtitles/{Index}/Stream.{Format}", Why: "subtitles"},
-		plugins.Path{Methods: []string{"GET"}, Template: "/", Open: true, Why: "front"},
-		plugins.Path{Methods: []string{"GET"}, Template: "/web/*", Open: true, Why: "files"},
-		plugins.Path{Methods: []string{"POST"}, Template: "/Users/AuthenticateByName", Open: true, Why: "sign-in"},
-		plugins.Path{Methods: []string{"OPTIONS"}, Template: "/*", Open: true, Why: "preflight"},
+		plugins.Rule{Methods: []string{"GET", "HEAD"}, Path: "/Videos/{Id}/Subtitles/{Index}/Stream.{Format}", Pass: plugins.Bypass, Why: "subtitles"},
+		plugins.Rule{Methods: []string{"GET"}, Path: "/", Pass: plugins.Open, Why: "front"},
+		plugins.Rule{Methods: []string{"GET"}, Path: "/web/*", Pass: plugins.Open, Why: "files"},
+		plugins.Rule{Methods: []string{"POST"}, Path: "/Users/AuthenticateByName", Pass: plugins.Open, Why: "sign-in"},
+		plugins.Rule{Methods: []string{"OPTIONS"}, Path: "/*", Pass: plugins.Open, Why: "preflight"},
 	)
 
 	for _, c := range []struct {
@@ -165,7 +165,7 @@ func TestTableMatch(t *testing.T) {
 		}
 	}
 
-	if got := table.Paths(); len(got) != 5 {
+	if got := table.Rules(); len(got) != 5 {
 		t.Errorf("Paths() has %d paths, want the 5 it was made with", len(got))
 	}
 }

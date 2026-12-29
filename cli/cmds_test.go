@@ -72,8 +72,8 @@ func TestVersion(t *testing.T) {
 	}
 }
 
-// The paths command lists every path of a kind with its reason, the ones the server does not check apart from the ones that need no key, and
-// asks no server anything.
+// The paths command lists every path of a kind with its reason, the ones an app in use asks for bare apart from the ones that need no key,
+// and asks no server anything.
 //
 //nolint:paralleltest // alone sets the process's environment
 func TestPathsListsEveryPathWithItsReason(t *testing.T) {
@@ -85,24 +85,19 @@ func TestPathsListsEveryPathWithItsReason(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		unchecked, open, found := strings.Cut(printed, "Paths that carry no key by their nature.")
-		if !found || !strings.HasPrefix(unchecked, "Paths the "+name+" server answers without checking the key.") {
-			t.Fatalf("the two lists are not both there:\n%s", printed)
+		bypass, open, found := strings.Cut(printed, "Paths that carry no key by their nature.")
+		if !found {
+			t.Fatalf("the list of paths that need no key is not there:\n%s", printed)
 		}
 
-		unchecked, bypass, _ := strings.Cut(unchecked, "Paths an app asks for with no key while it is in use.")
-
-		for _, p := range kind.Paths() {
-			part := unchecked
-			switch {
-			case p.Open:
-				part = open
-			case p.Bypass:
+		for _, p := range kind.Rules() {
+			part := open
+			if p.Pass == plugins.Bypass {
 				part = bypass
 			}
 
-			if !strings.Contains(part, "  "+p.Template+"\n") || !strings.Contains(part, p.Why) {
-				t.Errorf("%s is not in its list with its reason:\n%s", p.Template, printed)
+			if !strings.Contains(part, "  "+p.Path+"\n") || !strings.Contains(part, p.Why) {
+				t.Errorf("%s is not in its list with its reason:\n%s", p.Path, printed)
 			}
 		}
 	}
@@ -132,12 +127,12 @@ func TestTheDocsListEveryPath(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		for _, p := range kind.Paths() {
-			if !strings.Contains(string(docs), "`"+p.Template+"`") {
-				t.Errorf("lib/plugins/%s/README.md does not list %s", name, p.Template)
+		for _, p := range kind.Rules() {
+			if !strings.Contains(string(docs), "`"+p.Path+"`") {
+				t.Errorf("lib/plugins/%s/README.md does not list %s", name, p.Path)
 			}
 			if !strings.Contains(string(docs), p.Why) {
-				t.Errorf("lib/plugins/%s/README.md does not give the reason for %s: %s", name, p.Template, p.Why)
+				t.Errorf("lib/plugins/%s/README.md does not give the reason for %s: %s", name, p.Path, p.Why)
 			}
 		}
 	}

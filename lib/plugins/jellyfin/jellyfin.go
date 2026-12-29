@@ -66,7 +66,7 @@ func New(o Options) *Jellyfin {
 	client.Timeout = timeout
 	client.CheckRedirect = httpc.RefuseRedirects("the server's address should be the Jellyfin server itself, not something that sends requests on elsewhere")
 
-	return &Jellyfin{server: o.Server, client: client, table: plugins.NewTable(paths...)}
+	return &Jellyfin{server: o.Server, client: client, table: plugins.NewTable(rules...)}
 }
 
 func (*Jellyfin) Name() string { return Name }
@@ -225,11 +225,11 @@ func (j *Jellyfin) get(ctx context.Context, path string, keys plugins.Keys) (sta
 	return resp.StatusCode, body, nil
 }
 
-// Path is the listed path a request is for. Jellyfin reads a path in any case, and under the base path it is set up with or without it, so that
+// Rule is the rule a request comes under. Jellyfin reads a path in any case, and under the base path it is set up with or without it, so that
 // is taken off first; any other way of writing a path is left unlisted.
-func (j *Jellyfin) Path(r *plugins.Request) (plugins.Path, bool) {
+func (j *Jellyfin) Rule(r *plugins.Request) (plugins.Rule, bool) {
 	if !plugins.Plain(r.Path) {
-		return plugins.Path{}, false
+		return plugins.Rule{}, false
 	}
 
 	path := strings.ToLower(r.Path)
@@ -247,4 +247,4 @@ func (j *Jellyfin) Path(r *plugins.Request) (plugins.Path, bool) {
 	return j.table.Match(r.Method, path)
 }
 
-func (j *Jellyfin) Paths() []plugins.Path { return j.table.Paths() }
+func (j *Jellyfin) Rules() []plugins.Rule { return j.table.Rules() }
