@@ -104,7 +104,3 @@ Each setting is a flag, an environment variable or a line in `~/.cross-check-aut
 | `--trusted-proxies` | `CROSS_CHECK_AUTH_TRUSTED_PROXIES` | | other proxies in front of the one that asks |
 | `--allow-http`, `--allow-http-for` | `CROSS_CHECK_AUTH_ALLOW_HTTP`, `_FOR` | off | reach the server over plain http |
 | `--log` | `CROSS_CHECK_AUTH_LOG` | warnings | `info`, `debug` or `trace` |
-
-## Development
-
-See [CONTRIBUTING.md](CONTRIBUTING.md).
