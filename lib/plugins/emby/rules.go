@@ -28,21 +28,14 @@ const (
 // rules is every path of Emby's the gate passes with no key: open ones from anywhere, and a bypass only from an address a key was just accepted
 // from. Everything else needs a key. A bypass is listed only once a real app has been seen to ask for it with no key.
 var rules = []plugins.Rule{
-	// a player fetches the stream it is playing piece by piece, and puts no key on the pieces
-	{Methods: read, Path: "/Videos/{Id}/hls1/{PlaylistId}/{SegmentId}.{SegmentContainer}", Pass: plugins.Bypass, Why: whyPlayer},
-
-	// an app fetches pictures with no key: an item's main one, and numbered ones such as chapters and backdrops
-	{Methods: read, Path: "/Items/{Id}/Images/{Type}", Pass: plugins.Bypass, Why: whyPictures},
-	{Methods: read, Path: "/Items/{Id}/Images/{Type}/{Index}", Pass: plugins.Bypass, Why: whyPictures},
-
-	// the web app's own files, loaded before anyone has signed in
+	// before sign-in: the web app's own files
 	{Methods: read, Path: "/", Pass: plugins.Open, Why: whyWebApp},
 	{Methods: read, Path: "/web/*", Pass: plugins.Open, Why: whyWebApp},
 
-	// the icon a browser asks for by itself
+	// before sign-in: the icon a browser asks for by itself
 	{Methods: read, Path: "/favicon.ico", Pass: plugins.Open, Why: whyIcon},
 
-	// what an app asks to find the server and draw its sign-in screen
+	// before sign-in: what an app asks to find the server and draw its sign-in screen
 	{Methods: read, Path: "/System/Info/Public", Pass: plugins.Open, Why: whyBefore},
 	{Methods: read, Path: "/System/Ping", Pass: plugins.Open, Why: whyBefore},
 	{Methods: read, Path: "/Users/Public", Pass: plugins.Open, Why: whyBefore},
@@ -58,6 +51,13 @@ var rules = []plugins.Rule{
 	// signing in with Emby Connect
 	{Methods: read, Path: "/Connect/Exchange", Pass: plugins.Open, Why: whyConnect},
 
-	// what a browser asks before a request from another site's page
+	// playing: the pieces of the stream, which a player fetches with no key
+	{Methods: read, Path: "/Videos/{Id}/hls1/{PlaylistId}/{SegmentId}.{SegmentContainer}", Pass: plugins.Bypass, Why: whyPlayer},
+
+	// browsing and playing: pictures, which an app fetches with no key, an item's main one and numbered ones such as chapters and backdrops
+	{Methods: read, Path: "/Items/{Id}/Images/{Type}", Pass: plugins.Bypass, Why: whyPictures},
+	{Methods: read, Path: "/Items/{Id}/Images/{Type}/{Index}", Pass: plugins.Bypass, Why: whyPictures},
+
+	// any time: what a browser asks before a request from another site's page
 	{Methods: options, Path: "/*", Pass: plugins.Open, Why: whyPreflight},
 }

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.1 (Unreleased)
+## 0.1.1
 
 - **Emby's web app is no longer refused its chapter and backdrop pictures, or its browser icon.**
 - **`paths` lists only what is passed with no key.** What a server leaves unchecked is in each plug-in's README.

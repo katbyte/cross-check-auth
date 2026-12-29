@@ -27,11 +27,11 @@ const (
 
 // rules is every path of Jellyfin's the gate passes with no key. Everything else needs a key.
 var rules = []plugins.Rule{
-	// the web app's own files, loaded before anyone has signed in
+	// before sign-in: the web app's own files
 	{Methods: read, Path: "/", Pass: plugins.Open, Why: whyWebApp},
 	{Methods: read, Path: "/web/*", Pass: plugins.Open, Why: whyWebApp},
 
-	// what an app asks to find the server and draw its sign-in screen
+	// before sign-in: what an app asks to find the server and draw its sign-in screen
 	{Methods: read, Path: "/System/Info/Public", Pass: plugins.Open, Why: whyBefore},
 	{Methods: readOrPost, Path: "/System/Ping", Pass: plugins.Open, Why: whyBefore},
 	{Methods: read, Path: "/Users/Public", Pass: plugins.Open, Why: whyBefore},
@@ -51,9 +51,9 @@ var rules = []plugins.Rule{
 	{Methods: post, Path: "/QuickConnect/Initiate", Pass: plugins.Open, Why: whySignIn},
 	{Methods: read, Path: "/QuickConnect/Connect", Pass: plugins.Open, Why: whySignIn},
 
-	// whether the server is up, as a monitor asks
-	{Methods: read, Path: "/health", Pass: plugins.Open, Why: whyHealth},
-
-	// what a browser asks before a request from another site's page
+	// any time: what a browser asks before a request from another site's page
 	{Methods: options, Path: "/*", Pass: plugins.Open, Why: whyPreflight},
+
+	// any time: whether the server is up, as a monitor asks
+	{Methods: read, Path: "/health", Pass: plugins.Open, Why: whyHealth},
 }
