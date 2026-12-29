@@ -1,0 +1,17 @@
+.claude/
+.DS_Store
+.idea/
+dist/
+/crosscheckauth
+.tools/bin/
+.tools/venv/
+.tools/npm/
+__pycache__/
+.env
+.crosscheckauth
+.coverage/
+.capture/
+go.work
+go.work.sum
+.testenv*.sh
+*.pem

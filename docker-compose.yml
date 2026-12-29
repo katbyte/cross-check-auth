@@ -1,0 +1,37 @@
+# Default always-on deployment: runs the released image from ghcr.io beside the reverse proxy
+# and the media server, on a network the three share.
+# To run a local build instead: make docker, then set image: crosscheckauth (or add build: .).
+# No port is published: only the proxy asks it, over the shared network. docs/proxies.md has
+# the proxy's side.
+# The image's own healthcheck asks /healthz on the default port; add a healthcheck here if
+# CROSSCHECKAUTH_LISTEN names another.
+
+networks:
+  net:
+    name: net
+
+services:
+  crosscheckauth:
+    image: ghcr.io/katbyte/crosscheckauth:latest
+    container_name: crosscheckauth
+    hostname: crosscheckauth
+    restart: always
+    networks:
+      net:
+    environment:
+      - "TZ=UTC"
+      - "CROSSCHECKAUTH_KIND=emby"
+      # the media server's own address on the shared network, not the one viewers use
+      - "CROSSCHECKAUTH_SERVER=http://emby:8096"
+      - "CROSSCHECKAUTH_ALLOW_HTTP_FOR=emby:8096"
+      # pass everything and log what would have been refused; take this out to enforce
+      - "CROSSCHECKAUTH_WATCH=true"
+      - "CROSSCHECKAUTH_LISTEN=:8099"
+      - "CROSSCHECKAUTH_LOG=INFO"
+      # - "CROSSCHECKAUTH_REMEMBER=5m"                  # how long an accepted key is passed without asking again
+      # - "CROSSCHECKAUTH_TRUSTED_PROXIES=10.0.0.0/8"   # other proxies between the viewer and the one that asks
+      # - "CROSSCHECKAUTH_PASS_WHEN_UNREACHABLE=true"   # pass, not refuse, when the media server cannot be asked
+    logging:
+      options:
+        max-size: 100m
+        max-file: "1"

@@ -1,0 +1,386 @@
+//go:build acceptance
+
+package acceptance_test
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// What .scripts/testenv.sh up prints: the kind of server and where it is, an administrator's key for it, the viewer it made, the proxy in front
+// of it, where that proxy asks crosscheckauth, and the containers the two run in.
+var (
+	kind           = os.Getenv("CROSSCHECKAUTH_TEST_KIND")
+	server         = os.Getenv("CROSSCHECKAUTH_TEST_SERVER")
+	adminKey       = os.Getenv("CROSSCHECKAUTH_TEST_TOKEN")
+	viewer         = os.Getenv("CROSSCHECKAUTH_TEST_VIEWER")
+	password       = os.Getenv("CROSSCHECKAUTH_TEST_PASSWORD")
+	proxy          = os.Getenv("CROSSCHECKAUTH_TEST_PROXY")
+	listen         = os.Getenv("CROSSCHECKAUTH_TEST_LISTEN")
+	container      = os.Getenv("CROSSCHECKAUTH_TEST_CONTAINER")
+	proxyContainer = os.Getenv("CROSSCHECKAUTH_TEST_PROXY_CONTAINER")
+)
+
+// madeUp is a key shaped like a real one that no server gave out.
+const madeUp = "0123456789abcdef0123456789abcdef"
+
+// served is what differs between the kinds of server under test: how each is asked, and where each reads a key.
+type served struct {
+	// api is what an app puts in front of a path of the API
+	api string
+	// param is the name a key goes under in an address, and header where it goes as a header: its name, and what goes around the key
+	param, header, before, after string
+	// signIn is the header an app says who it is in, and scheme how that header starts
+	signIn, scheme string
+}
+
+var kindsServed = map[string]served{
+	"emby":     {api: "/emby", param: "api_key", header: "X-Emby-Token", signIn: "X-Emby-Authorization", scheme: "Emby"},
+	"jellyfin": {param: "ApiKey", header: "Authorization", before: `MediaBrowser Token="`, after: `"`, signIn: "Authorization", scheme: "MediaBrowser"},
+}
+
+// as is how the server under test is asked.
+func as(t *testing.T) served {
+	t.Helper()
+
+	of, known := kindsServed[kind]
+	if !known {
+		t.Fatalf("CROSSCHECKAUTH_TEST_KIND is %q: the suite knows emby and jellyfin", kind)
+	}
+
+	return of
+}
+
+// withKey is a key as a header, name then value, where the server reads one.
+func (s served) withKey(key string) []string {
+	return []string{s.header, s.before + key + s.after}
+}
+
+// inAddress is an address with a key in it, where the server reads one.
+func (s served) inAddress(address, key string) string {
+	return address + "?" + s.param + "=" + key
+}
+
+// live skips a test when no server is named.
+func live(t *testing.T) {
+	t.Helper()
+
+	if kind == "" || server == "" || adminKey == "" || proxy == "" || listen == "" {
+		t.Skip("no media server to test against: run make testacc, or set the variables .scripts/testenv.sh up prints")
+	}
+}
+
+// program is the path of the program, which TestMain builds from this source before the first test.
+var program string
+
+// buffer is what a running program writes, read while it runs.
+type buffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *buffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.Write(p)
+}
+
+func (b *buffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.String()
+}
+
+// running is the program while a test has it up.
+type running struct {
+	// decisions is its standard output, one decision a line, and log what it says of itself
+	decisions *buffer
+	log       *buffer
+}
+
+// gate runs the program where the proxy asks it, with these settings beside the server's, until the test ends. A decision line that held a
+// key the suite used would fail the test, whichever test it was.
+func gate(t *testing.T, settings ...string) *running {
+	t.Helper()
+
+	r := &running{decisions: &buffer{}, log: &buffer{}}
+
+	args := append([]string{"serve", "--kind", kind, "--server", server, "--listen", listen, "--log", "info"}, settings...)
+	cmd := exec.CommandContext(t.Context(), program, args...) //nolint:gosec // G204: the program under test, with the settings a test gives it
+	cmd.Stdout, cmd.Stderr = r.decisions, r.log
+	// nothing of whoever runs the suite reaches the program: no settings file of theirs, and no variable
+	cmd.Env = []string{"HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH")}
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = 5 * time.Second
+
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("starting the program: %v", err)
+	}
+
+	t.Cleanup(func() {
+		_ = cmd.Process.Signal(os.Interrupt)
+		_ = cmd.Wait()
+
+		for _, key := range used() {
+			if strings.Contains(r.decisions.String(), key) || strings.Contains(r.log.String(), key) {
+				t.Error("the program wrote a key in what it logged")
+			}
+		}
+
+		if t.Failed() {
+			t.Logf("the program's decisions:\n%s\nits log:\n%s", r.decisions.String(), r.log.String())
+		}
+	})
+
+	for range 100 {
+		if got, err := request(t, "http://"+listen, http.MethodGet, "/healthz", ""); err == nil && got.status == http.StatusOK {
+			return r
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	t.Fatalf("the program did not answer its health check in five seconds:\n%s", r.log.String())
+
+	return nil
+}
+
+// keys is every key the suite has been given, to look for in what the program logs.
+var keys struct {
+	mu   sync.Mutex
+	seen []string
+}
+
+func used() []string {
+	keys.mu.Lock()
+	defer keys.mu.Unlock()
+
+	return append([]string{adminKey, madeUp}, keys.seen...)
+}
+
+// answer is what came back for one request.
+type answer struct {
+	status int
+	header http.Header
+	body   string
+}
+
+// request sends one request and reads its answer. The address is put on the wire exactly as written, since several tests are about how a path
+// is spelled, and a client would tidy it. Headers are name, value pairs.
+func request(t *testing.T, base, method, address, body string, headers ...string) (answer, error) {
+	t.Helper()
+
+	at, err := url.Parse(base)
+	if err != nil {
+		t.Fatalf("the address %q: %v", base, err)
+	}
+
+	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(t.Context(), "tcp", at.Host)
+	if err != nil {
+		return answer{}, err
+	}
+	defer func() { _ = conn.Close() }()
+
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+
+	var out strings.Builder
+	out.WriteString(method + " " + address + " HTTP/1.1\r\nHost: " + at.Host + "\r\nConnection: close\r\nUser-Agent: crosscheckauth-acceptance\r\n")
+	for i := 0; i+1 < len(headers); i += 2 {
+		out.WriteString(headers[i] + ": " + headers[i+1] + "\r\n")
+	}
+	if body != "" {
+		out.WriteString("Content-Type: application/json\r\nContent-Length: " + strconv.Itoa(len(body)) + "\r\n")
+	}
+	out.WriteString("\r\n" + body)
+
+	if _, err := io.WriteString(conn, out.String()); err != nil {
+		return answer{}, err
+	}
+
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		return answer{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	read, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return answer{}, err
+	}
+
+	return answer{status: resp.StatusCode, header: resp.Header, body: string(read)}, nil
+}
+
+// ask is request for a test that cannot go on without an answer.
+func ask(t *testing.T, base, method, address string, headers ...string) answer {
+	t.Helper()
+
+	got, err := request(t, base, method, address, "", headers...)
+	if err != nil {
+		t.Fatalf("%s %s%s: %v", method, base, redacted(address), err)
+	}
+
+	return got
+}
+
+// redacted is an address fit to print: with no key in it.
+func redacted(address string) string {
+	for _, key := range used() {
+		address = strings.ReplaceAll(address, key, "KEY")
+	}
+
+	return address
+}
+
+// identity is what an app says of itself when it signs in, as an app for this kind of server writes it.
+func identity(t *testing.T, device string) string {
+	t.Helper()
+
+	return as(t).scheme + ` Client="crosscheckauth acceptance", Device="` + device + `", DeviceId="` + device + `", Version="1.0"`
+}
+
+// signIn signs a user in on a device at base, the proxy or the server itself, and gives back the key the server hands out.
+func signIn(t *testing.T, base, user, device string) string {
+	t.Helper()
+
+	body, err := json.Marshal(map[string]string{"Username": user, "Pw": password})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := request(t, base, http.MethodPost, as(t).api+"/Users/AuthenticateByName", string(body), as(t).signIn, identity(t, device))
+	if err != nil || got.status != http.StatusOK {
+		t.Fatalf("signing %s in at %s: %d %s (%v)", user, base, got.status, got.body, err)
+	}
+
+	var signed struct{ AccessToken string }
+	if err := json.Unmarshal([]byte(got.body), &signed); err != nil || signed.AccessToken == "" {
+		t.Fatalf("signing %s in at %s gave no key: %v", user, base, err)
+	}
+
+	keys.mu.Lock()
+	keys.seen = append(keys.seen, signed.AccessToken)
+	keys.mu.Unlock()
+
+	return signed.AccessToken
+}
+
+// asAdmin asks the server itself, not through the proxy, with the administrator's key, and reads its answer into into.
+func asAdmin(t *testing.T, address string, into any) {
+	t.Helper()
+
+	got := ask(t, server, http.MethodGet, address, as(t).withKey(adminKey)...)
+	if got.status != http.StatusOK {
+		t.Fatalf("asking the server for %s: %d %s", address, got.status, got.body)
+	}
+	if err := json.Unmarshal([]byte(got.body), into); err != nil {
+		t.Fatalf("reading the server's answer for %s: %v", address, err)
+	}
+}
+
+// film is the one film the server holds: its id, the id of its one file, and which of that file's streams is the subtitle beside it.
+func film(t *testing.T) (id, source string, subtitle int) {
+	t.Helper()
+
+	var found struct {
+		Items []struct {
+			ID           string `json:"Id"`
+			MediaSources []struct {
+				ID           string `json:"Id"`
+				MediaStreams []struct {
+					Type  string
+					Index int
+				}
+			}
+		}
+	}
+	asAdmin(t, "/Items?Recursive=true&IncludeItemTypes=Movie&Fields=MediaSources", &found)
+
+	if len(found.Items) != 1 || len(found.Items[0].MediaSources) != 1 {
+		t.Fatalf("the server holds %d films, want the one .scripts/testenv.sh lays out", len(found.Items))
+	}
+
+	for _, stream := range found.Items[0].MediaSources[0].MediaStreams {
+		if stream.Type == "Subtitle" {
+			return found.Items[0].ID, found.Items[0].MediaSources[0].ID, stream.Index
+		}
+	}
+
+	t.Fatal("the film has no subtitle: .scripts/testenv.sh lays one out beside it")
+
+	return "", "", 0
+}
+
+// subtitleText is a line of the subtitle .scripts/testenv.sh lays out, to tell the subtitle itself from any other answer.
+const subtitleText = "In space no one can hear you scream."
+
+// subtitlePath is the address of the film's subtitle, as an app asks for it.
+func subtitlePath(t *testing.T) string {
+	t.Helper()
+
+	id, source, subtitle := film(t)
+
+	return "/Videos/" + id + "/" + source + "/Subtitles/" + strconv.Itoa(subtitle) + "/Stream.srt"
+}
+
+// unchecked is the addresses the server under test answers without checking the key, for the one film it holds: one for each listed path that
+// can be asked for without a tuner.
+func unchecked(t *testing.T) []string {
+	t.Helper()
+
+	id, source, subtitle := film(t)
+	index := strconv.Itoa(subtitle)
+
+	if kind == "jellyfin" {
+		return []string{
+			"/Videos/" + id + "/" + source + "/Subtitles/" + index + "/Stream.srt",
+			"/Videos/" + id + "/" + source + "/Subtitles/" + index + "/0/Stream.srt",
+			"/Videos/" + id + "/stream",
+			"/Videos/" + id + "/stream.mkv",
+			"/Audio/" + id + "/stream",
+			"/Audio/" + id + "/stream.mp3",
+		}
+	}
+
+	return []string{
+		"/Videos/" + id + "/" + source + "/Subtitles/" + index + "/Stream.srt",
+		"/Videos/" + id + "/" + source + "/Subtitles/" + index + "/0/Stream.srt",
+		"/Items/" + id + "/" + source + "/Subtitles/" + index + "/Stream.srt",
+		"/Items/" + id + "/" + source + "/Subtitles/" + index + "/0/Stream.srt",
+	}
+}
+
+// handedOver reports whether an answer is the thing asked for: the subtitle's own words for a subtitle, and for the film or its sound an answer
+// of some size that is not a page saying no.
+func handedOver(address string, got answer) bool {
+	if strings.Contains(address, "ubtitles") || strings.Contains(address, "UBTITLES") {
+		return strings.Contains(got.body, subtitleText)
+	}
+
+	return got.status == http.StatusOK && len(got.body) > 1000
+}
+
+// docker runs a docker command and gives back what it printed.
+func docker(t *testing.T, args ...string) string {
+	t.Helper()
+
+	out, err := exec.CommandContext(t.Context(), "docker", args...).CombinedOutput() //nolint:gosec // G204: docker, on the containers the suite was given
+	if err != nil {
+		t.Fatalf("docker %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+
+	return string(out)
+}
