@@ -17,7 +17,7 @@ Emby reads a path in any case, with or without `/emby` or `/mediabrowser` in fro
 
 ## Already public
 
-The subtitle paths above, and pictures handed out by an item's id, are discussed on [Emby's forum](https://emby.media/community/topic/128420-unauthenticated-access-to-images-by-itemid/page/7/). Sent every request, cross-check-auth asks for a key on all of them.
+The subtitle paths above, and pictures handed out by an item's id, are discussed on [Emby's forum](https://emby.media/community/topic/128420-unauthenticated-access-to-images-by-itemid/). Sent every request, cross-check-auth asks for a key on all of them.
 
 ## Paths passed from a signed-in address
 
