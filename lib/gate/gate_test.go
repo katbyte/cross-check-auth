@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/katbyte/crosscheckauth/lib/gate"
-	"github.com/katbyte/crosscheckauth/lib/kinds/emby"
-	"github.com/katbyte/crosscheckauth/lib/kinds/emby/embytest"
+	"github.com/katbyte/cross-check-auth/lib/gate"
+	"github.com/katbyte/cross-check-auth/lib/plugins/emby"
+	"github.com/katbyte/cross-check-auth/lib/plugins/emby/embytest"
 	"github.com/katbyte/go-kt/clog"
 	"github.com/sirupsen/logrus"
 )
@@ -28,6 +28,7 @@ const (
 	items    = "/emby/Items"
 	signIn   = "/emby/Users/AuthenticateByName"
 	webApp   = "/web/index.html"
+	segment  = "/emby/videos/6/hls1/main/900.ts"
 )
 
 // The addresses requests come from.
@@ -393,10 +394,12 @@ func TestARequestWithNoKeyIsNamedFromMemory(t *testing.T) {
 	want(t, "the web app, from alice's address", s.ask(home, "GET", webApp), http.StatusOK, "alice", gate.FromMemory)
 	want(t, "the web app, from another address", s.ask(stranger, "GET", webApp), http.StatusOK, "", "")
 
-	want(t, "no key, from alice's address", s.ask(home, "GET", items), http.StatusUnauthorized, "", "")
+	// a refusal says the address is a known one, and not whose: the answer goes back to whoever asked
+	want(t, "no key, from alice's address", s.ask(home, "GET", items), http.StatusUnauthorized, "", gate.FromMemory)
 	if !strings.Contains(s.last(), "msg=refuse") || !strings.Contains(s.last(), "user=alice") || !strings.Contains(s.last(), "user_from=memory") {
 		t.Errorf("the refusal is not put down to alice from memory: %s", s.last())
 	}
+	want(t, "no key, from another address", s.ask(stranger, "GET", items, gate.UserHeader, "alice", gate.UserFromHeader, gate.FromMemory), http.StatusUnauthorized, "", "")
 
 	want(t, "an open path with alice's key", s.ask(stranger, "GET", webApp+"?api_key="+alice), http.StatusOK, "alice", gate.FromKey)
 
@@ -405,6 +408,43 @@ func TestARequestWithNoKeyIsNamedFromMemory(t *testing.T) {
 
 	s.clock.pass(61 * time.Minute)
 	want(t, "an hour on", s.ask(home, "GET", webApp), http.StatusOK, "", "")
+}
+
+// An app in use asks for a few paths with no key, between requests that carry it. Those are passed for ten minutes after a key was accepted
+// from the same address, said to be a bypass, and for nobody else. A bypass does not earn the address more time, and a key that is sent is
+// still judged.
+func TestAnAppInUseIsPassedWithoutItsKey(t *testing.T) {
+	t.Parallel()
+
+	s := stand(t, gate.Options{Bypass: 10 * time.Minute})
+	alice := s.emby.Viewer("alice", "alices-tv")
+
+	want(t, "before anyone signed in", s.ask(home, "GET", segment), http.StatusUnauthorized, "", "")
+	want(t, "alice", s.ask(home, "POST", "/emby/Sessions/Playing/Progress", "X-Emby-Token", alice), http.StatusOK, "alice", gate.FromKey)
+
+	want(t, "a piece of the stream, from alice's address", s.ask(home, "GET", segment), http.StatusOK, "alice", gate.FromMemory)
+	for _, part := range []string{"msg=bypassed", `why="user ip"`, "listed=bypass", "key=nowhere", "user=alice", "user_from=memory", "client=" + home} {
+		if !strings.Contains(s.last(), part) {
+			t.Errorf("the log of a bypass lacks %s: %s", part, s.last())
+		}
+	}
+
+	want(t, "the same from another address", s.ask(stranger, "GET", segment), http.StatusUnauthorized, "", "")
+	want(t, "the same sent as a change", s.ask(home, "POST", segment), http.StatusUnauthorized, "", gate.FromMemory)
+	want(t, "the same with a made-up key", s.ask(home, "GET", segment+"?api_key="+junk), http.StatusUnauthorized, "", gate.FromMemory)
+	want(t, "the same with her key", s.ask(stranger, "GET", segment+"?api_key="+alice), http.StatusOK, "alice", gate.FromKey)
+	want(t, "an ordinary path, from alice's address", s.ask(home, "GET", items), http.StatusUnauthorized, "", gate.FromMemory)
+
+	// nine minutes of nothing but bypasses do not move the ten along
+	s.clock.pass(9 * time.Minute)
+	want(t, "nine minutes on", s.ask(home, "GET", segment), http.StatusOK, "alice", gate.FromMemory)
+	s.clock.pass(2 * time.Minute)
+	want(t, "eleven minutes on", s.ask(home, "GET", segment), http.StatusUnauthorized, "", gate.FromMemory)
+
+	never := stand(t, gate.Options{})
+	bob := never.emby.Viewer("bob", "bobs-tv")
+	want(t, "bob", never.ask(home, "GET", items+"?api_key="+bob), http.StatusOK, "bob", gate.FromKey)
+	want(t, "with no bypass set", never.ask(home, "GET", segment), http.StatusUnauthorized, "", gate.FromMemory)
 }
 
 // Whatever a viewer sends under the gate's own header names does not survive a pass: both headers are on every pass, empty when nobody is

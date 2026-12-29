@@ -4,7 +4,7 @@
 
 ## Paths Jellyfin answers without checking the key
 
-A proxy that sends only some paths past crosscheckauth must send these. `crosscheckauth paths --kind jellyfin` prints the same list.
+A proxy that sends only some paths past cross-check-auth must send these. `cross-check-auth paths --kind jellyfin` prints the same list.
 
 **Jellyfin sends the film, episode or track itself to anyone who has its id, with no key or with a made-up one.**
 
@@ -23,7 +23,7 @@ A proxy that sends only some paths past crosscheckauth must send these. `crossch
 - `/LiveTv/LiveRecordings/{RecordingId}/stream` (GET, HEAD)
 - `/LiveTv/LiveStreamFiles/{StreamId}/stream.{Container}` (GET, HEAD)
 
-Jellyfin reads a path in any case, and with `.`, `..` and percent-encoding in it. A route that matches only the spelling above is walked around. [Send every request past it](proxies.md#send-every-request-not-a-list) and that stops mattering.
+Jellyfin reads a path in any case, and with `.`, `..` and percent-encoding in it. A route that matches only the spelling above is walked around. [Send every request past it](../../../docs/proxies.md#send-every-request-not-a-list) and that stops mattering.
 
 ## Paths that need no key
 

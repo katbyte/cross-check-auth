@@ -1,5 +1,5 @@
 // Package gate answers the one question a proxy asks before it passes a request on: may this one through. It finds the key on the request, has
-// the media server itself judge it, and answers yes or no. It holds no users and no keys of its own.
+// the server itself judge it, and answers yes or no. It holds no users and no keys of its own.
 package gate
 
 import (
@@ -10,33 +10,37 @@ import (
 	"sync"
 	"time"
 
-	"github.com/katbyte/crosscheckauth/lib/answers"
-	"github.com/katbyte/crosscheckauth/lib/kinds"
+	"github.com/katbyte/cross-check-auth/lib/answers"
+	"github.com/katbyte/cross-check-auth/lib/plugins"
 	"github.com/katbyte/go-kt/httpd"
 	"github.com/sirupsen/logrus"
 )
 
 // The headers a pass is answered with, for the proxy to copy onto its log line. Both are on every pass, empty when nobody is named, so that
-// nothing a viewer sends under these names survives.
+// nothing a viewer sends under these names survives. A refusal carries only UserFromHeader, and only when the address is a known one.
 const (
 	// UserHeader names who is signed in.
-	UserHeader = "X-Crosscheckauth-User"
+	UserHeader = "X-Cross-Check-Auth-User"
 	// UserFromHeader says how the name is known: FromKey or FromMemory.
-	UserFromHeader = "X-Crosscheckauth-User-From"
+	UserFromHeader = "X-Cross-Check-Auth-User-From"
 
 	// FromKey is a name the server gave for the key on this request.
 	FromKey = "key"
-	// FromMemory is the name last confirmed for the request's address, on a request that named nobody itself. It is a guess for the log and never
-	// a reason to pass.
+	// FromMemory is the name last confirmed for the request's address, on a request that named nobody itself. It is a guess for the log, and a
+	// reason to pass only on a bypass path: see plugins.Path.
 	FromMemory = "memory"
 )
 
 // DefaultRememberName is how long an address keeps the name last confirmed for it.
 const DefaultRememberName = time.Hour
 
+// DefaultBypass is how long after a key was accepted from an address that address may ask a bypass path without one.
+const DefaultBypass = 10 * time.Minute
+
 // Why a request was passed or refused, as the log and a refusal's body say it.
 const (
 	whyOpen        = "open path"
+	whyUserIP      = "user ip"
 	whyAccepted    = "key accepted"
 	whyNoKey       = "no key"
 	whyRefused     = "key refused"
@@ -48,8 +52,8 @@ const (
 
 // Options are what a Gate is made with.
 type Options struct {
-	// Kind is the kind of media server in front of which the gate stands.
-	Kind kinds.Kind
+	// Kind is the kind of server in front of which the gate stands.
+	Kind plugins.Plugin
 	// Watch passes every request, and logs what would have been refused.
 	Watch bool
 	// PassUnreachable passes a request whose key cannot be judged because the server cannot be asked. Unset, it is refused.
@@ -60,6 +64,8 @@ type Options struct {
 	Tries           int
 	// RememberName is how long an address keeps the name last confirmed for it; 0 is DefaultRememberName.
 	RememberName time.Duration
+	// Bypass is how long after a key was accepted from an address that address may ask a bypass path without one: see plugins.Path. 0 is never.
+	Bypass time.Duration
 	// Trusted are the proxies between the viewer and the gate whose word on where a request came from is taken.
 	Trusted []netip.Prefix
 	// Decisions is where each decision is written, one line each. It never sees a key.
@@ -88,7 +94,9 @@ type Gate struct {
 
 // named is the name last confirmed for an address.
 type named struct {
-	user  string
+	user string
+	// at is when a key of theirs was last accepted from the address
+	at    time.Time
 	until time.Time
 }
 
@@ -131,7 +139,9 @@ type decision struct {
 	pass   bool
 	why    string
 	status int
-	// listed is how the request's path is listed: "open", "unchecked", or "" for a path not on the kind's list
+	// bypassed is a pass given for the address alone: see plugins.Path
+	bypassed bool
+	// listed is how the request's path is listed: "open", "bypass", "unchecked", or "" for a path not on the kind's list
 	listed string
 	found  []string
 	user   string
@@ -160,6 +170,12 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(UserFromHeader, d.from)
 		w.WriteHeader(http.StatusOK)
 	} else {
+		// a refusal says whether someone signed in from this address lately, so a log reader can tell a known user's app from a stranger. It
+		// does not say who: the answer goes back to whoever asked
+		if d.from != "" {
+			w.Header().Set(UserFromHeader, d.from)
+		}
+
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(d.status)
@@ -170,14 +186,13 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // decide is whether a request may pass, and why.
-func (g *Gate) decide(ctx context.Context, req *kinds.Request, client string) decision {
+func (g *Gate) decide(ctx context.Context, req *plugins.Request, client string) decision {
 	keys := g.o.Kind.Keys(req)
 	d := decision{found: keys.Found, status: http.StatusUnauthorized}
 
 	if path, listed := g.o.Kind.Path(req); listed {
-		d.listed = "unchecked"
-
-		if path.Open {
+		switch {
+		case path.Open:
 			d.listed = "open"
 			d.pass, d.why = true, whyOpen
 
@@ -187,6 +202,18 @@ func (g *Gate) decide(ctx context.Context, req *kinds.Request, client string) de
 			}
 
 			return d
+		case path.Bypass:
+			d.listed = "bypass"
+
+			// an app in use asks these bare, between requests that carry its key. A request that does bring a key has it judged as usual
+			if user := g.lately(client); user != "" && keys.None() {
+				d.pass, d.bypassed, d.why = true, true, whyUserIP
+				d.user, d.from = user, FromMemory
+
+				return d
+			}
+		default:
+			d.listed = "unchecked"
 		}
 	}
 
@@ -306,7 +333,7 @@ func (g *Gate) name(d *decision, client, user string) {
 		}
 	}
 
-	g.names[client] = named{user: user, until: now.Add(g.o.RememberName)}
+	g.names[client] = named{user: user, at: now, until: now.Add(g.o.RememberName)}
 }
 
 // mostNames is the most addresses a name is kept for.
@@ -319,6 +346,24 @@ func (g *Gate) recallName(client string) string {
 
 	n, found := g.names[client]
 	if !found || !g.o.Now().Before(n.until) {
+		return ""
+	}
+
+	return n.user
+}
+
+// lately is whose key was accepted from an address within the bypass time, or "". Only a request with a key counts: a bypass does not earn
+// the address another one.
+func (g *Gate) lately(client string) string {
+	if g.o.Bypass <= 0 {
+		return ""
+	}
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	n, found := g.names[client]
+	if !found || !g.o.Now().Before(n.at.Add(g.o.Bypass)) {
 		return ""
 	}
 
@@ -345,7 +390,7 @@ const (
 )
 
 // write logs one decision. Where each key was found is logged, and never a key: the address is logged without what follows its "?".
-func (g *Gate) write(req *kinds.Request, client, agent string, d decision) {
+func (g *Gate) write(req *plugins.Request, client, agent string, d decision) {
 	key := "nowhere"
 	if len(d.found) > 0 {
 		key = strings.Join(d.found, ", ")
@@ -364,6 +409,8 @@ func (g *Gate) write(req *kinds.Request, client, agent string, d decision) {
 
 	line := g.o.Decisions.WithFields(fields)
 	switch {
+	case d.bypassed:
+		line.Info("bypassed")
 	case d.pass:
 		line.Info("pass")
 	case g.o.Watch:

@@ -1,36 +1,36 @@
 # Default always-on deployment: runs the released image from ghcr.io beside the reverse proxy
-# and the media server, on a network the three share.
-# To run a local build instead: make docker, then set image: crosscheckauth (or add build: .).
+# and the server, on a network the three share.
+# To run a local build instead: make docker, then set image: cross-check-auth (or add build: .).
 # No port is published: only the proxy asks it, over the shared network. docs/proxies.md has
 # the proxy's side.
 # The image's own healthcheck asks /healthz on the default port; add a healthcheck here if
-# CROSSCHECKAUTH_LISTEN names another.
+# CROSS_CHECK_AUTH_LISTEN names another.
 
 networks:
   net:
     name: net
 
 services:
-  crosscheckauth:
-    image: ghcr.io/katbyte/crosscheckauth:latest
-    container_name: crosscheckauth
-    hostname: crosscheckauth
+  cross-check-auth:
+    image: ghcr.io/katbyte/cross-check-auth:latest
+    container_name: cross-check-auth
+    hostname: cross-check-auth
     restart: always
     networks:
       net:
     environment:
       - "TZ=UTC"
-      - "CROSSCHECKAUTH_KIND=emby"
-      # the media server's own address on the shared network, not the one viewers use
-      - "CROSSCHECKAUTH_SERVER=http://emby:8096"
-      - "CROSSCHECKAUTH_ALLOW_HTTP_FOR=emby:8096"
+      - "CROSS_CHECK_AUTH_KIND=emby"
+      # the server's own address on the shared network, not the public one
+      - "CROSS_CHECK_AUTH_SERVER=http://emby:8096"
+      - "CROSS_CHECK_AUTH_ALLOW_HTTP_FOR=emby:8096"
       # pass everything and log what would have been refused; take this out to enforce
-      - "CROSSCHECKAUTH_WATCH=true"
-      - "CROSSCHECKAUTH_LISTEN=:8099"
-      - "CROSSCHECKAUTH_LOG=INFO"
-      # - "CROSSCHECKAUTH_REMEMBER=5m"                  # how long an accepted key is passed without asking again
-      # - "CROSSCHECKAUTH_TRUSTED_PROXIES=10.0.0.0/8"   # other proxies between the viewer and the one that asks
-      # - "CROSSCHECKAUTH_PASS_WHEN_UNREACHABLE=true"   # pass, not refuse, when the media server cannot be asked
+      - "CROSS_CHECK_AUTH_WATCH=true"
+      - "CROSS_CHECK_AUTH_LISTEN=:8099"
+      - "CROSS_CHECK_AUTH_LOG=INFO"
+      # - "CROSS_CHECK_AUTH_REMEMBER=5m"                  # how long an accepted key is passed without asking again
+      # - "CROSS_CHECK_AUTH_TRUSTED_PROXIES=10.0.0.0/8"   # other proxies between the user and the one that asks
+      # - "CROSS_CHECK_AUTH_PASS_WHEN_UNREACHABLE=true"   # pass, not refuse, when the server cannot be asked
     logging:
       options:
         max-size: 100m

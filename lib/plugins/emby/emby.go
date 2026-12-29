@@ -1,5 +1,5 @@
-// Package emby is the Emby kind: where an Emby app puts its key, the door of the server a key is tried on, and the paths Emby treats in a way of its
-// own. All of it was measured against real servers, 4.10 and 4.11, and none of it taken from the documentation.
+// Package emby is the Emby plug-in: where an Emby app puts its key, the door of the server a key is tried on, and the paths Emby treats in a way of
+// its own. All of it was measured against real servers, 4.10 and 4.11, and none of it taken from the documentation.
 package emby
 
 import (
@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/katbyte/crosscheckauth/lib/kinds"
+	"github.com/katbyte/cross-check-auth/lib/plugins"
 	"github.com/katbyte/go-kt/httpc"
 )
 
-// Name is the kind as --kind takes it.
+// Name is the plug-in as --kind takes it.
 const Name = "emby"
 
 // The headers Emby reads a key from. The first two hold a key and nothing else; the last two hold a list of name="value" in which Token is the key.
@@ -45,26 +45,17 @@ const door = "/Sessions"
 // all their own, from an administrator who happens to be shown one person's.
 const adminDoor = "/Users/Query"
 
-// Options are what the Emby kind is made with.
-type Options struct {
-	// Server is the Emby server's address.
-	Server *url.URL
-	// Timeout is how long the server has to answer the door; 0 is five seconds.
-	Timeout time.Duration
-	// Log is where each exchange with the server is traced, keys blanked. Nil logs nothing.
-	Log httpc.Logger
-	// Base sends the requests in a test; nil is the usual transport.
-	Base http.RoundTripper
-}
+// Options are what the Emby plug-in is made with: the same as every plug-in.
+type Options = plugins.Options
 
-// Emby is the Emby kind for one server.
+// Emby is the Emby plug-in for one server.
 type Emby struct {
 	server *url.URL
 	client *httpc.Client
-	table  *kinds.Table
+	table  *plugins.Table
 }
 
-// New makes the Emby kind for the server at o.Server. Nothing is sent until the first key is tried.
+// New makes the Emby plug-in for the server at o.Server. Nothing is sent until the first key is tried.
 func New(o Options) *Emby {
 	timeout := o.Timeout
 	if timeout <= 0 {
@@ -76,19 +67,19 @@ func New(o Options) *Emby {
 	client.Timeout = timeout
 	client.CheckRedirect = httpc.RefuseRedirects("the server's address should be the Emby server itself, not something that sends requests on elsewhere")
 
-	return &Emby{server: o.Server, client: client, table: kinds.NewTable(paths...)}
+	return &Emby{server: o.Server, client: client, table: plugins.NewTable(paths...)}
 }
 
 func (*Emby) Name() string { return Name }
 
 // Keys finds every key a request carries, in each place Emby reads one from. They are all kept: when a request carries two, Emby decides which
 // counts, so the door is sent both in the same places.
-func (*Emby) Keys(r *kinds.Request) kinds.Keys {
-	keys := kinds.Keys{Header: http.Header{}}
+func (*Emby) Keys(r *plugins.Request) plugins.Keys {
+	keys := plugins.Keys{Header: http.Header{}}
 
 	add := func(place, key string) {
 		keys.Found = append(keys.Found, place)
-		if !kinds.WellFormed(key) {
+		if !plugins.WellFormed(key) {
 			keys.Malformed = true
 		}
 	}
@@ -126,7 +117,7 @@ func (*Emby) Keys(r *kinds.Request) kinds.Keys {
 			keys.Device = p.Value
 		case (name == paramKey || name == paramToken) && p.Value != "":
 			add("address "+name, p.Value)
-			keys.Params = append(keys.Params, kinds.Param{Name: name, Value: p.Value})
+			keys.Params = append(keys.Params, plugins.Param{Name: name, Value: p.Value})
 		}
 	}
 
@@ -173,8 +164,8 @@ func signIn(value string) (scheme, token, device string) {
 }
 
 // MadeUp is a key Emby never gave out, in the header Emby reads first.
-func (*Emby) MadeUp() kinds.Keys {
-	return kinds.Keys{Found: []string{"header " + headerToken}, Header: http.Header{headerToken: {rand.Text()}}}
+func (*Emby) MadeUp() plugins.Keys {
+	return plugins.Keys{Found: []string{"header " + headerToken}, Header: http.Header{headerToken: {rand.Text()}}}
 }
 
 // session is the part of one of Emby's sessions that says whose it is.
@@ -185,23 +176,23 @@ type session struct {
 
 // Ask tries keys on the door. A 200 is a key Emby knows and a 401 or 403 one it does not. Anything else, a web page where the list should be
 // included, is a server that could not be asked.
-func (e *Emby) Ask(ctx context.Context, keys kinds.Keys) (kinds.Answer, error) {
+func (e *Emby) Ask(ctx context.Context, keys plugins.Keys) (plugins.Answer, error) {
 	status, body, err := e.get(ctx, door, nil, keys)
 	if err != nil {
-		return kinds.Answer{}, err
+		return plugins.Answer{}, err
 	}
 
 	switch status {
 	case http.StatusOK:
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return kinds.Answer{}, nil
+		return plugins.Answer{}, nil
 	default:
-		return kinds.Answer{}, fmt.Errorf("the Emby server answered %d %s where it accepts or refuses a key", status, http.StatusText(status))
+		return plugins.Answer{}, fmt.Errorf("the Emby server answered %d %s where it accepts or refuses a key", status, http.StatusText(status))
 	}
 
 	var sessions []session
 	if err := json.Unmarshal(body, &sessions); err != nil {
-		return kinds.Answer{}, fmt.Errorf("the Emby server's answer was not a list of sessions, so it may not be an Emby server at that address: %w", err)
+		return plugins.Answer{}, fmt.Errorf("the Emby server's answer was not a list of sessions, so it may not be an Emby server at that address: %w", err)
 	}
 
 	user, sure := whose(sessions, keys.Device)
@@ -209,11 +200,11 @@ func (e *Emby) Ask(ctx context.Context, keys kinds.Keys) (kinds.Answer, error) {
 		user = ""
 	}
 
-	return kinds.Answer{Accepted: true, User: user}, nil
+	return plugins.Answer{Accepted: true, User: user}, nil
 }
 
 // get asks the server for a path with a request's keys on it, and gives back the status and the whole of the answer.
-func (e *Emby) get(ctx context.Context, path string, query url.Values, keys kinds.Keys) (status int, body []byte, err error) {
+func (e *Emby) get(ctx context.Context, path string, query url.Values, keys plugins.Keys) (status int, body []byte, err error) {
 	at := e.server.JoinPath(path) //nolint:gosec // G125: the path is door or adminDoor, never anything a request said
 
 	if query == nil {
@@ -266,7 +257,7 @@ func whose(sessions []session, device string) (user string, sure bool) {
 
 // viewer reports whether keys are a viewer's and not an administrator's: Emby refuses a viewer the administrator's door. Anything but that
 // refusal, a server that does not answer included, is not known to be a viewer, and so is not named.
-func (e *Emby) viewer(ctx context.Context, keys kinds.Keys) bool {
+func (e *Emby) viewer(ctx context.Context, keys plugins.Keys) bool {
 	status, _, err := e.get(ctx, adminDoor, url.Values{"Limit": {"1"}}, keys)
 
 	return err == nil && status == http.StatusForbidden
@@ -274,9 +265,9 @@ func (e *Emby) viewer(ctx context.Context, keys kinds.Keys) bool {
 
 // Path is the listed path a request is for. Emby reads a path in any case and under an optional /emby or /mediabrowser, so those are taken off
 // first; any other way of writing a path is left unlisted.
-func (e *Emby) Path(r *kinds.Request) (kinds.Path, bool) {
-	if !kinds.Plain(r.Path) {
-		return kinds.Path{}, false
+func (e *Emby) Path(r *plugins.Request) (plugins.Path, bool) {
+	if !plugins.Plain(r.Path) {
+		return plugins.Path{}, false
 	}
 
 	path := strings.ToLower(r.Path)
@@ -294,4 +285,4 @@ func (e *Emby) Path(r *kinds.Request) (kinds.Path, bool) {
 	return e.table.Match(r.Method, path)
 }
 
-func (e *Emby) Paths() []kinds.Path { return e.table.Paths() }
+func (e *Emby) Paths() []plugins.Path { return e.table.Paths() }

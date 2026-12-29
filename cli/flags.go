@@ -8,11 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/katbyte/crosscheckauth/lib/answers"
-	"github.com/katbyte/crosscheckauth/lib/gate"
-	"github.com/katbyte/crosscheckauth/lib/kinds"
-	"github.com/katbyte/crosscheckauth/lib/kinds/emby"
-	"github.com/katbyte/crosscheckauth/lib/kinds/jellyfin"
+	"github.com/katbyte/cross-check-auth/lib/answers"
+	"github.com/katbyte/cross-check-auth/lib/gate"
+	"github.com/katbyte/cross-check-auth/lib/plugins"
 	"github.com/katbyte/go-kt/clog"
 	"github.com/katbyte/go-kt/settings"
 	"github.com/katbyte/pandorest/client"
@@ -20,7 +18,7 @@ import (
 )
 
 // toolName is what the program is called, in its help and its log.
-const toolName = "crosscheckauth"
+const toolName = "cross-check-auth"
 
 // defaultListen is where a proxy asks unless the settings say otherwise.
 const defaultListen = ":8099"
@@ -28,12 +26,9 @@ const defaultListen = ":8099"
 // defaultTimeout is how long the server has to answer about a key.
 const defaultTimeout = 5 * time.Second
 
-// kindNames is every kind of server --kind takes.
-var kindNames = []string{emby.Name, jellyfin.Name}
-
-// settingsFrom is where a setting not typed on the command line comes from: the environment, CROSSCHECKAUTH_SERVER for --server, and then the
+// settingsFrom is where a setting not typed on the command line comes from: the environment, CROSS_CHECK_AUTH_SERVER for --server, and then the
 // settings file in the home folder.
-var settingsFrom = settings.From{Prefix: "CROSSCHECKAUTH", File: "." + toolName}
+var settingsFrom = settings.From{Prefix: "CROSS_CHECK_AUTH", File: "." + toolName}
 
 // envName is the environment variable a setting is also read from, for a message to name beside its flag.
 func envName(flag string) string {
@@ -51,6 +46,7 @@ type FlagData struct {
 	Remember            time.Duration
 	RememberRefused     time.Duration
 	RememberName        time.Duration
+	BypassFor           time.Duration
 	Timeout             time.Duration
 	Tries               int
 	TrustedProxies      []string
@@ -63,55 +59,52 @@ type FlagData struct {
 // runs beside a settings file that is wrong.
 func configureFlags(root *cobra.Command, from settings.From) (f *FlagData, load func() error) {
 	pflags := root.PersistentFlags()
-	f = &FlagData{Plain: settings.PlainHTTP{Server: "the media server", Secret: "each viewer's key"}} //nolint:gosec // G101: words for the help, not a credential
+	f = &FlagData{Plain: settings.PlainHTTP{Server: "the server", Secret: "each user's key"}} //nolint:gosec // G101: words for the help, not a credential
 
-	pflags.StringVar(&f.Kind, "kind", "", "the kind of media server: "+strings.Join(kindNames, ", "))
-	pflags.StringVar(&f.Server, "server", "", "the media server's own address, e.g. http://emby:8096, where keys are tried: not the address viewers use, which would send each question back through the proxy")
+	pflags.StringVar(&f.Kind, "kind", "", "the kind of server: "+strings.Join(kindNames, ", "))
+	pflags.StringVar(&f.Server, "server", "", "the server's own address, e.g. http://emby:8096, where keys are tried: not the public address, which would send each question back through the proxy")
 	pflags.StringVar(&f.Listen, "listen", defaultListen, "answer the proxy on this address; keep it where only the proxy can reach it")
 	pflags.BoolVar(&f.Watch, "watch", false, "pass every request, and log what would have been refused: for seeing what a rule would break before it is enforced")
 	pflags.BoolVar(&f.PassWhenUnreachable, "pass-when-unreachable", false, "pass a request whose key cannot be judged because the server cannot be asked; unset, it is refused")
 	pflags.DurationVar(&f.Remember, "remember", answers.DefaultRemember, "how long an accepted key is passed without asking the server again, so how long a key taken away keeps working")
 	pflags.DurationVar(&f.RememberRefused, "remember-refused", answers.DefaultRememberRefused, "how long a refused key is refused without asking the server again")
+	pflags.DurationVar(&f.BypassFor, "bypass-for", gate.DefaultBypass, "how long after a request with a key an address may ask the few paths an app in use asks for with no key; 0 for never")
 	pflags.DurationVar(&f.RememberName, "remember-name", gate.DefaultRememberName, "how long an address keeps the name of whoever last signed in from it, for naming a request that carries no key")
 	pflags.DurationVar(&f.Timeout, "timeout", defaultTimeout, "how long the server has to answer about a key before it counts as unreachable")
 	pflags.IntVar(&f.Tries, "tries", answers.DefaultTries, "how many refused keys one address may send in a minute before its next unknown key is refused without asking the server; -1 for no limit")
-	pflags.StringSliceVar(&f.TrustedProxies, "trusted-proxies", nil, "addresses or ranges of other proxies between the viewer and the one that asks, e.g. 10.0.0.0/8: their word on where a request came from is taken")
+	pflags.StringSliceVar(&f.TrustedProxies, "trusted-proxies", nil, "addresses or ranges of other proxies between the user and the one that asks, e.g. 10.0.0.0/8: their word on where a request came from is taken")
 	settings.PlainHTTPFlags(pflags, &f.Plain)
 	settings.Flags(pflags, from)
 
 	return f, func() error { return settings.Load(pflags, from) }
 }
 
-// listing is the kind the settings name, for listing its paths: no server is needed for that, and none is asked.
-func (f *FlagData) listing() (kinds.Kind, error) {
-	switch strings.ToLower(f.Kind) {
-	case "":
-		return nil, fmt.Errorf("no kind of media server: set --kind (%s) to %s", envName("kind"), strings.Join(kindNames, " or "))
-	case emby.Name, jellyfin.Name:
-		return f.made(nil), nil
-	default:
+// listing is the plug-in the settings name, for listing its paths: no server is needed for that, and none is asked.
+func (f *FlagData) listing() (plugins.Plugin, error) {
+	if f.Kind == "" {
+		return nil, fmt.Errorf("no kind of server: set --kind (%s) to %s", envName("kind"), strings.Join(kindNames, " or "))
+	}
+	if _, known := plugged[strings.ToLower(f.Kind)]; !known {
 		return nil, fmt.Errorf("--kind (%s) takes %s, and not %q", envName("kind"), strings.Join(kindNames, " or "), f.Kind)
 	}
+
+	return f.made(nil), nil
 }
 
-// made is the kind the settings name, for a server. What is sent to the server is traced to the process's log at --log trace, every key blanked.
-func (f *FlagData) made(server *url.URL) kinds.Kind {
-	if strings.EqualFold(f.Kind, jellyfin.Name) {
-		return jellyfin.New(jellyfin.Options{Server: server, Timeout: f.Timeout, Log: clog.Log})
-	}
-
-	return emby.New(emby.Options{Server: server, Timeout: f.Timeout, Log: clog.Log})
+// made is the plug-in the settings name, for a server. What is sent to the server is traced to the process's log at --log trace, every key blanked.
+func (f *FlagData) made(server *url.URL) plugins.Plugin {
+	return plugged[strings.ToLower(f.Kind)](plugins.Options{Server: server, Timeout: f.Timeout, Log: clog.Log})
 }
 
 // kind is the kind the settings name, pointed at the server they name. A setting left out or that cannot be right is a mistake said now, naming
 // the variable to set, rather than a gate that refuses everyone.
-func (f *FlagData) kind() (kinds.Kind, error) {
+func (f *FlagData) kind() (plugins.Plugin, error) {
 	if _, err := f.listing(); err != nil {
 		return nil, err
 	}
 
 	if f.Server == "" {
-		return nil, fmt.Errorf("no media server to try keys on: set --server (%s)", envName("server"))
+		return nil, fmt.Errorf("no server to try keys on: set --server (%s)", envName("server"))
 	}
 
 	// the address is never repeated in an error: it may have been given a name and password
@@ -183,6 +176,9 @@ func (f *FlagData) options() (gate.Options, error) {
 			short = append(short, fmt.Sprintf("--%s (%s) has to be more than nothing, not %s", length.flag, envName(length.flag), length.is))
 		}
 	}
+	if f.BypassFor < 0 {
+		short = append(short, fmt.Sprintf("--bypass-for (%s) is a length of time, or 0 for never, not %s", envName("bypass-for"), f.BypassFor))
+	}
 	if f.Tries == 0 {
 		short = append(short, fmt.Sprintf("--tries (%s) is how many refused keys an address may send in a minute: 1 or more, or -1 for no limit", envName("tries")))
 	}
@@ -190,5 +186,5 @@ func (f *FlagData) options() (gate.Options, error) {
 		return gate.Options{}, errors.New(strings.Join(short, "; "))
 	}
 
-	return gate.Options{Kind: kind, Watch: f.Watch, PassUnreachable: f.PassWhenUnreachable, Remember: f.Remember, RememberRefused: f.RememberRefused, RememberName: f.RememberName, Tries: f.Tries, Trusted: trusted, Log: clog.Log}, nil
+	return gate.Options{Kind: kind, Watch: f.Watch, PassUnreachable: f.PassWhenUnreachable, Remember: f.Remember, RememberRefused: f.RememberRefused, RememberName: f.RememberName, Bypass: f.BypassFor, Tries: f.Tries, Trusted: trusted, Log: clog.Log}, nil
 }

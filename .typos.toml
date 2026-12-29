@@ -3,7 +3,7 @@
 # function and variable names are caught as well as prose.
 #
 # locale is "en" (accept both UK and US spellings): our own text is Canadian English, which takes
-# -ize like the US but -our/-re like the UK, and names mirroring a media server's API are American.
+# -ize like the US but -our/-re like the UK, and names mirroring a server's API are American.
 
 [files]
 ignore-hidden = false # the default skips dotfiles, which would leave .github/ workflows unchecked
@@ -16,7 +16,7 @@ extend-exclude = [
   "**/vendor/",
   "**/go.mod", # commit hashes in pinned versions
   "**/go.sum",
-  "**/testdata/", # a media server's saved answers, which are its words
+  "**/testdata/", # a server's saved answers, which are its words
 ]
 
 [default]

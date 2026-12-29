@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/katbyte/crosscheckauth/lib/kinds"
+	"github.com/katbyte/cross-check-auth/lib/plugins"
 )
 
 // What is what became of a request's keys.
@@ -59,7 +59,7 @@ const (
 // Options are what a Book is made with.
 type Options struct {
 	// Ask puts keys to the server: a kind's Ask.
-	Ask func(ctx context.Context, keys kinds.Keys) (kinds.Answer, error)
+	Ask func(ctx context.Context, keys plugins.Keys) (plugins.Answer, error)
 	// Remember is how long an accepted key is passed without asking again, so how long a key taken away keeps working; 0 is DefaultRemember.
 	Remember time.Duration
 	// RememberRefused is how long a refused key is refused without asking again; 0 is DefaultRememberRefused.
@@ -124,7 +124,7 @@ func New(o Options) *Book {
 }
 
 // Recall is the answer for keys if memory holds one, without asking the server.
-func (b *Book) Recall(keys kinds.Keys) (Said, bool) {
+func (b *Book) Recall(keys plugins.Keys) (Said, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -146,7 +146,7 @@ func (b *Book) held(hash [sha256.Size]byte) (Said, bool) {
 
 // Of is the answer for the keys of a request from the address client: from memory when it holds one, and otherwise the server's. Requests that
 // arrive together with the same keys share one question.
-func (b *Book) Of(ctx context.Context, client string, keys kinds.Keys) Said {
+func (b *Book) Of(ctx context.Context, client string, keys plugins.Keys) Said {
 	hash := keys.Hash()
 
 	b.mu.Lock()
@@ -200,7 +200,7 @@ func (b *Book) Of(ctx context.Context, client string, keys kinds.Keys) Said {
 }
 
 // ask puts one question to the server, once fewer than atOnce are being asked.
-func (b *Book) ask(ctx context.Context, keys kinds.Keys) Said {
+func (b *Book) ask(ctx context.Context, keys plugins.Keys) Said {
 	b.slots <- struct{}{}
 	defer func() { <-b.slots }()
 

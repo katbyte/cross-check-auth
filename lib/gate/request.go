@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/katbyte/crosscheckauth/lib/kinds"
+	"github.com/katbyte/cross-check-auth/lib/plugins"
 )
 
 // The headers a proxy says the viewer's request in. Traefik and Caddy send the first of each pair themselves; nginx sends whatever its
@@ -23,8 +23,8 @@ const forwardedFor = "X-Forwarded-For"
 // original is the viewer's request, read out of the proxy's question about it. The proxy's own request to the gate says nothing of it: its path
 // is the gate's and its method always GET. So when the proxy names no method or no address, that part is left empty, which matches no listed path,
 // and said reports false.
-func original(r *http.Request) (req *kinds.Request, said bool) {
-	req = &kinds.Request{Method: first(r.Header, methodHeaders), Header: r.Header}
+func original(r *http.Request) (req *plugins.Request, said bool) {
+	req = &plugins.Request{Method: first(r.Header, methodHeaders), Header: r.Header}
 
 	address := first(r.Header, addressHeaders)
 	if address != "" && !strings.HasPrefix(address, "/") {

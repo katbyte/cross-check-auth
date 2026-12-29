@@ -1,6 +1,6 @@
 // Package embytest is a stand-in for an Emby server that judges keys the way a real one was measured to: which places it reads a key from, which
 // wins when a request carries two, and what its doors answer a viewer, an administrator and a stranger. The tests of everything above the Emby
-// kind ask it in a real server's place.
+// plug-in ask it in a real server's place.
 package embytest
 
 import (

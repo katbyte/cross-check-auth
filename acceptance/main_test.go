@@ -1,6 +1,6 @@
 //go:build acceptance
 
-// Package acceptance_test runs crosscheckauth against a real media server, behind a real Traefik, and checks that what a viewer gets through
+// Package acceptance_test runs cross-check-auth against a real server, behind a real Traefik, and checks that what a viewer gets through
 // the proxy is what the program is for: the keys the server gave out pass, everything else is refused, and the paths the server answers without
 // a key are among what is refused. The unit tests answer in a server's place with what was measured of one; these are where a real one gets to
 // answer otherwise.
@@ -30,7 +30,7 @@ func run(m *testing.M) int {
 		return m.Run()
 	}
 
-	dir, err := os.MkdirTemp("", "crosscheckauth-acceptance-")
+	dir, err := os.MkdirTemp("", "cross-check-auth-acceptance-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 
@@ -38,7 +38,7 @@ func run(m *testing.M) int {
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 
-	program = filepath.Join(dir, "crosscheckauth")
+	program = filepath.Join(dir, "cross-check-auth")
 
 	//nolint:noctx // the Go tool, building this source: nothing to give up on it for
 	if out, err := exec.Command("go", "build", "-o", program, "..").CombinedOutput(); err != nil {

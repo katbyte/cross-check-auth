@@ -8,15 +8,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/katbyte/crosscheckauth/lib/kinds"
-	"github.com/katbyte/crosscheckauth/lib/kinds/emby"
-	"github.com/katbyte/crosscheckauth/lib/kinds/emby/embytest"
+	"github.com/katbyte/cross-check-auth/lib/plugins"
+	"github.com/katbyte/cross-check-auth/lib/plugins/emby"
+	"github.com/katbyte/cross-check-auth/lib/plugins/emby/embytest"
 )
 
 // junk is a key shaped like a real one that no server gave out.
 const junk = "0123456789abcdef0123456789abcdef"
 
-// of is the Emby kind pointed at the stand-in.
+// of is the Emby plug-in pointed at the stand-in.
 func of(t *testing.T, s *embytest.Server) *emby.Emby {
 	t.Helper()
 
@@ -29,8 +29,8 @@ func of(t *testing.T, s *embytest.Server) *emby.Emby {
 }
 
 // request is a viewer's request for an address, with these headers as name, value pairs.
-func request(method, address string, headers ...string) *kinds.Request {
-	r := &kinds.Request{Method: method, Header: http.Header{}}
+func request(method, address string, headers ...string) *plugins.Request {
+	r := &plugins.Request{Method: method, Header: http.Header{}}
 	r.Path, r.Query, _ = strings.Cut(address, "?")
 
 	for i := 0; i+1 < len(headers); i += 2 {
@@ -48,10 +48,10 @@ func TestKeysAreFoundWhereEmbyReadsThem(t *testing.T) {
 	kind := emby.New(emby.Options{})
 
 	for name, c := range map[string]struct {
-		r      *kinds.Request
+		r      *plugins.Request
 		found  []string
 		header http.Header
-		params []kinds.Param
+		params []plugins.Param
 	}{
 		"nothing":                     {r: request("GET", "/Items")},
 		"the token header":            {r: request("GET", "/Items", "X-Emby-Token", "k1"), found: []string{"header X-Emby-Token"}, header: http.Header{"X-Emby-Token": {"k1"}}},
@@ -64,15 +64,15 @@ func TestKeysAreFoundWhereEmbyReadsThem(t *testing.T) {
 		"a sign-in header, no token":  {r: request("GET", "/Items", "Authorization", `Emby Client="a", Device="b", DeviceId="d1"`)},
 		"another service's header":    {r: request("GET", "/Items", "Authorization", "Basic dXNlcjpwYXNz")},
 		"a bearer token":              {r: request("GET", "/Items", "Authorization", "Bearer k1")},
-		"api_key in the address":      {r: request("GET", "/Items?Limit=1&api_key=k1"), found: []string{"address api_key"}, params: []kinds.Param{{Name: "api_key", Value: "k1"}}},
-		"api_key in capitals":         {r: request("GET", "/Items?API_KEY=k1"), found: []string{"address api_key"}, params: []kinds.Param{{Name: "api_key", Value: "k1"}}},
-		"api_key percent-encoded":     {r: request("GET", "/Items?%61pi_key=k%31"), found: []string{"address api_key"}, params: []kinds.Param{{Name: "api_key", Value: "k1"}}},
-		"the token in the address":    {r: request("GET", "/Items?X-Emby-Token=k1"), found: []string{"address x-emby-token"}, params: []kinds.Param{{Name: "x-emby-token", Value: "k1"}}},
+		"api_key in the address":      {r: request("GET", "/Items?Limit=1&api_key=k1"), found: []string{"address api_key"}, params: []plugins.Param{{Name: "api_key", Value: "k1"}}},
+		"api_key in capitals":         {r: request("GET", "/Items?API_KEY=k1"), found: []string{"address api_key"}, params: []plugins.Param{{Name: "api_key", Value: "k1"}}},
+		"api_key percent-encoded":     {r: request("GET", "/Items?%61pi_key=k%31"), found: []string{"address api_key"}, params: []plugins.Param{{Name: "api_key", Value: "k1"}}},
+		"the token in the address":    {r: request("GET", "/Items?X-Emby-Token=k1"), found: []string{"address x-emby-token"}, params: []plugins.Param{{Name: "x-emby-token", Value: "k1"}}},
 		"Jellyfin's ApiKey":           {r: request("GET", "/Items?ApiKey=k1")},
 		"an empty key":                {r: request("GET", "/Items?api_key=", "X-Emby-Token", "")},
 		"a cookie":                    {r: request("GET", "/Items", "Cookie", "api_key=k1")},
-		"two at once":                 {r: request("GET", "/Items?api_key=k2", "X-Emby-Token", "k1"), found: []string{"header X-Emby-Token", "address api_key"}, header: http.Header{"X-Emby-Token": {"k1"}}, params: []kinds.Param{{Name: "api_key", Value: "k2"}}},
-		"one place twice":             {r: request("GET", "/Items?api_key=k1&api_key=k2"), found: []string{"address api_key", "address api_key"}, params: []kinds.Param{{Name: "api_key", Value: "k1"}, {Name: "api_key", Value: "k2"}}},
+		"two at once":                 {r: request("GET", "/Items?api_key=k2", "X-Emby-Token", "k1"), found: []string{"header X-Emby-Token", "address api_key"}, header: http.Header{"X-Emby-Token": {"k1"}}, params: []plugins.Param{{Name: "api_key", Value: "k2"}}},
+		"one place twice":             {r: request("GET", "/Items?api_key=k1&api_key=k2"), found: []string{"address api_key", "address api_key"}, params: []plugins.Param{{Name: "api_key", Value: "k1"}, {Name: "api_key", Value: "k2"}}},
 	} {
 		keys := kind.Keys(c.r)
 
@@ -106,7 +106,7 @@ func TestTheDeviceIsReadFromWhereAnAppSaysIt(t *testing.T) {
 	kind := emby.New(emby.Options{})
 
 	for name, c := range map[string]struct {
-		r    *kinds.Request
+		r    *plugins.Request
 		want string
 	}{
 		"not said":           {request("GET", "/Items?api_key=k1"), ""},
@@ -128,7 +128,7 @@ func TestAMalformedKeyIsMarked(t *testing.T) {
 
 	kind := emby.New(emby.Options{})
 
-	for name, r := range map[string]*kinds.Request{
+	for name, r := range map[string]*plugins.Request{
 		"a space in the address":     request("GET", "/Items?api_key=two+words"),
 		"far too long":               request("GET", "/Items?api_key="+strings.Repeat("a", 500)),
 		"a quote in the header":      request("GET", "/Items", "X-Emby-Token", `k"1`),
@@ -154,7 +154,7 @@ func TestAskAcceptsTheKeysEmbyGaveOut(t *testing.T) {
 	kind := of(t, s)
 
 	for name, c := range map[string]struct {
-		r        *kinds.Request
+		r        *plugins.Request
 		accepted bool
 		user     string
 	}{
@@ -252,7 +252,7 @@ func TestAServerThatCannotBeAskedIsAnError(t *testing.T) {
 		kind := of(t, s)
 		breakIt(s)
 
-		for _, r := range []*kinds.Request{request("GET", "/Items?api_key="+key), request("GET", "/Items?X-Emby-Token="+key), request("GET", "/Items", "X-Emby-Token", key)} {
+		for _, r := range []*plugins.Request{request("GET", "/Items?api_key="+key), request("GET", "/Items?X-Emby-Token="+key), request("GET", "/Items", "X-Emby-Token", key)} {
 			answer, err := kind.Ask(t.Context(), kind.Keys(r))
 			if err == nil || answer.Accepted {
 				t.Errorf("%s: accepted %v with no error, want an error", name, answer.Accepted)
@@ -351,6 +351,32 @@ func TestListedPathsAreFound(t *testing.T) {
 	}
 }
 
+// The paths an app in use asks for bare are listed as a bypass, for fetching only.
+func TestBypassPathsAreFound(t *testing.T) {
+	t.Parallel()
+
+	kind := emby.New(emby.Options{})
+
+	for _, c := range []struct {
+		method, path string
+		bypass       bool
+	}{
+		{"GET", "/emby/videos/42/hls1/main/900.ts", true},
+		{"HEAD", "/Videos/6/hls1/main/0.ts", true},
+		{"GET", "/emby/Items/6/Images/Primary", true},
+		{"POST", "/emby/videos/6/hls1/main/900.ts", false},
+		{"GET", "/emby/videos/6/hls1/main/900.ts/more", false},
+		{"GET", "/emby/videos/6/hls1/main", false},
+		{"DELETE", "/emby/Items/6/Images/Primary", false},
+		{"GET", "/emby/videos/6/hls1/main/../../../../Items", false},
+	} {
+		path, listed := kind.Path(request(c.method, c.path))
+		if listed != c.bypass || path.Bypass != c.bypass || path.Open {
+			t.Errorf("%s %s: listed %v, bypass %v, open %v; want bypass %v and never open", c.method, c.path, listed, path.Bypass, path.Open, c.bypass)
+		}
+	}
+}
+
 // Nothing is listed that should need a key: the rest of the API, an open path asked for with another method, and above all an open path written
 // any way but the plain one, since Emby reads a dozen spellings of a path as the same place and some of them lead out of it.
 func TestNothingElseIsListed(t *testing.T) {
@@ -363,7 +389,7 @@ func TestNothingElseIsListed(t *testing.T) {
 		{"GET", "/Sessions"},
 		{"GET", "/Users/Query"},
 		{"GET", "/Videos/6/stream.mkv"},
-		{"GET", "/Items/6/Images/Primary"},
+		{"GET", "/Items/6/Images/Primary/0"},
 		{"GET", "/Users/AuthenticateByName"},
 		{"DELETE", "/web/index.html"},
 		{"POST", "/web/index.html"},

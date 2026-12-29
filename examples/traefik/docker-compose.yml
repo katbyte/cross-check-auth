@@ -1,0 +1,80 @@
+# Emby and Jellyfin behind one Traefik, with every request to either sent past cross-check-auth first.
+# One cross-check-auth runs for each server, since each has its keys tried on itself.
+#
+# Both start out watching: they pass everything and log what they would have refused.
+# Read the logs for a few days, then take the CROSS_CHECK_AUTH_WATCH lines out to enforce.
+#
+# Left out to keep this short: https. Add your own entry point and certificates to Traefik.
+# The routes are in dynamic.yml beside this file.
+
+networks:
+  media:
+    name: media
+
+services:
+  traefik:
+    image: traefik:v3.7
+    container_name: traefik
+    restart: always
+    networks:
+      media:
+    ports:
+      - "80:80"
+    command:
+      - "--entrypoints.web.address=:80"
+      - "--providers.file.filename=/etc/traefik/dynamic.yml"
+      # one line a request, with who is signed in: cross-check-auth names them, and Traefik keeps the two headers it is told to
+      - "--accesslog=true"
+      - "--accesslog.format=json"
+      - "--accesslog.fields.headers.defaultmode=drop"
+      - "--accesslog.fields.headers.names.X-Cross-Check-Auth-User=keep"
+      - "--accesslog.fields.headers.names.X-Cross-Check-Auth-User-From=keep"
+    volumes:
+      - "./dynamic.yml:/etc/traefik/dynamic.yml:ro"
+
+  emby:
+    image: emby/embyserver:latest
+    container_name: emby
+    restart: always
+    networks:
+      media:
+    volumes:
+      - "./emby/config:/config"
+      - "./media:/media:ro"
+
+  jellyfin:
+    image: jellyfin/jellyfin:latest
+    container_name: jellyfin
+    restart: always
+    networks:
+      media:
+    volumes:
+      - "./jellyfin/config:/config"
+      - "./jellyfin/cache:/cache"
+      - "./media:/media:ro"
+
+  # no port is published for either: only Traefik asks them, over the shared network
+  cross-check-auth-emby:
+    image: ghcr.io/katbyte/cross-check-auth:latest
+    container_name: cross-check-auth-emby
+    restart: always
+    networks:
+      media:
+    environment:
+      - "CROSS_CHECK_AUTH_KIND=emby"
+      # the server's own address on the shared network, not the public one
+      - "CROSS_CHECK_AUTH_SERVER=http://emby:8096"
+      - "CROSS_CHECK_AUTH_ALLOW_HTTP_FOR=emby:8096"
+      - "CROSS_CHECK_AUTH_WATCH=true"
+
+  cross-check-auth-jellyfin:
+    image: ghcr.io/katbyte/cross-check-auth:latest
+    container_name: cross-check-auth-jellyfin
+    restart: always
+    networks:
+      media:
+    environment:
+      - "CROSS_CHECK_AUTH_KIND=jellyfin"
+      - "CROSS_CHECK_AUTH_SERVER=http://jellyfin:8096"
+      - "CROSS_CHECK_AUTH_ALLOW_HTTP_FOR=jellyfin:8096"
+      - "CROSS_CHECK_AUTH_WATCH=true"

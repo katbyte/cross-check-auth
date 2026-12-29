@@ -12,7 +12,7 @@ TEST_TIMEOUT?=5m
 # dev tool binaries are built into .tools/bin (gitignored) from the versions pinned in
 # .tools/go.mod - the single source of truth for make and CI; dependabot keeps them updated.
 # overridable because binaries cannot execute from a noexec mount (e.g. an smb checkout):
-# make TOOLS_BIN=~/.cache/crosscheckauth/bin lint
+# make TOOLS_BIN=~/.cache/cross-check-auth/bin lint
 TOOLS_BIN?=.tools/bin
 ACTIONLINT=$(TOOLS_BIN)/actionlint
 GOFUMPT=$(TOOLS_BIN)/gofumpt
@@ -95,18 +95,18 @@ help: ## Show this help
 	@awk 'BEGIN {FS = ":.*##"; printf "Usage: make \033[36m<target>\033[0m\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-24s\033[0m%s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) }' $(MAKEFILE_LIST)
 
 ##@ Build
-build: ## Compile crosscheckauth with version info from git
+build: ## Compile cross-check-auth with version info from git
 	@echo "==> building..."
 	go build -ldflags "-X github.com/katbyte/go-kt/version.GitCommit=${GIT_COMMIT} -X github.com/katbyte/go-kt/version.Version=${GIT_VERSION}"
 
-install: ## Install crosscheckauth into GOPATH/bin with version info from git
+install: ## Install cross-check-auth into GOPATH/bin with version info from git
 	@echo "==> installing..."
 	go install -ldflags "-X github.com/katbyte/go-kt/version.GitCommit=${GIT_COMMIT} -X github.com/katbyte/go-kt/version.Version=${GIT_VERSION}" .
 
 # the base images come from Google's mirror of Docker Hub, and from Docker Hub itself when the mirror gives nothing, as the build workflow does it
-docker: ## Build the crosscheckauth container image with version info from git
+docker: ## Build the cross-check-auth container image with version info from git
 	@echo "==> building docker image..."
-	docker build --build-arg VERSION=${GIT_VERSION} --build-arg COMMIT=${GIT_COMMIT} -t crosscheckauth . || docker build --build-arg REGISTRY=docker.io/library --build-arg VERSION=${GIT_VERSION} --build-arg COMMIT=${GIT_COMMIT} -t crosscheckauth .
+	docker build --build-arg VERSION=${GIT_VERSION} --build-arg COMMIT=${GIT_COMMIT} -t cross-check-auth . || docker build --build-arg REGISTRY=docker.io/library --build-arg VERSION=${GIT_VERSION} --build-arg COMMIT=${GIT_COMMIT} -t cross-check-auth .
 
 tools: $(ACTIONLINT) $(GOFUMPT) $(GOLANGCI_LINT) $(GOLANGCI_LINT_MODULES) $(MARKDOWNLINT) $(SHELLCHECK) $(TYPOS) $(YAMLLINT) $(ZIZMOR) ## Install all pinned dev tools into .tools/bin
 
@@ -125,7 +125,7 @@ goimports: $(GOLANGCI_LINT) ## Fix imports with golangci-lint (goimports)
 
 ##@ Linting & Dependencies
 # markdown checked by markdownlint: every .md the repo owns
-MARKDOWN_INPUTS='*.md' 'docs/**/*.md' '.github/**/*.md'
+MARKDOWN_INPUTS='*.md' 'docs/**/*.md' 'lib/**/*.md' '.github/**/*.md'
 
 lint: $(GOLANGCI_LINT_MODULES) ## Check source code with the golangci linters (incl. azproviderlint)
 	@echo "==> Checking source code against linters..."
@@ -183,34 +183,34 @@ depscheck: ## Check that go.mod/go.sum and vendor/ are in sync
 		(echo; echo "golangci-lint version mismatch: .tools/go.mod has $$modv but .tools/.custom-gcl.yml has $$gclv - update .custom-gcl.yml to match."; exit 1)
 
 ##@ Testing
-# every test runs against a media server the test makes up: none needs a real one
+# every test runs against a server the test makes up: none needs a real one
 test: build ## Run the tests under the race detector
 	go test -race ./... -timeout ${TEST_TIMEOUT}
 
-# the live suite (acceptance/) runs the program against a real media server and checks that it passes the keys that server gave out and refuses
+# the live suite (acceptance/) runs the program against a real server and checks that it passes the keys that server gave out and refuses
 # the rest. the server is named by the variables .scripts/testenv.sh up prints
-test-live: ## Run the live tests against the media server named by CROSSCHECKAUTH_TEST_KIND, _SERVER, _TOKEN, _VIEWER and _PASSWORD
-	@[ -n "${CROSSCHECKAUTH_TEST_KIND}" ] && [ -n "${CROSSCHECKAUTH_TEST_SERVER}" ] && [ -n "${CROSSCHECKAUTH_TEST_TOKEN}" ] || \
-		(echo 'CROSSCHECKAUTH_TEST_KIND, CROSSCHECKAUTH_TEST_SERVER and CROSSCHECKAUTH_TEST_TOKEN must be set; or use "make testacc"'; exit 1)
+test-live: ## Run the live tests against the server named by CROSS_CHECK_AUTH_TEST_KIND, _SERVER, _TOKEN, _VIEWER and _PASSWORD
+	@[ -n "${CROSS_CHECK_AUTH_TEST_KIND}" ] && [ -n "${CROSS_CHECK_AUTH_TEST_SERVER}" ] && [ -n "${CROSS_CHECK_AUTH_TEST_TOKEN}" ] || \
+		(echo 'CROSS_CHECK_AUTH_TEST_KIND, CROSS_CHECK_AUTH_TEST_SERVER and CROSS_CHECK_AUTH_TEST_TOKEN must be set; or use "make testacc"'; exit 1)
 	go test -tags acceptance -count=1 ./acceptance/ -timeout ${TEST_TIMEOUT} -v
 
 # the live suite runs once for each kind of server unless KINDS narrows it: make testacc KINDS=emby
 KINDS?=emby jellyfin
 
-# testacc runs the live tests against a throwaway media server of its own: .scripts/testenv.sh starts one in Docker with one film, an
+# testacc runs the live tests against a throwaway server of its own: .scripts/testenv.sh starts one in Docker with one film, an
 # administrator and a viewer, and removes it afterwards
-testacc: ## Run the live tests against a throwaway media server in Docker, for each kind
+testacc: ## Run the live tests against a throwaway server in Docker, for each kind
 	@for k in $(KINDS); do $(MAKE) --no-print-directory testacc-$$k || exit 1; done
 
 testacc-%:
 	@echo "==> live tests on $*..."
 	@set -e; \
 		env=$$(mktemp); \
-		export CROSSCHECKAUTH_TEST_KIND=$*; \
+		export CROSS_CHECK_AUTH_TEST_KIND=$*; \
 		trap 'st=$$?; [ $$st -eq 0 ] || .scripts/testenv.sh logs || true; .scripts/testenv.sh down; rm -f "'"$$env"'"; exit $$st' EXIT; \
 		.scripts/testenv.sh up > "$$env"; \
 		. "$$env"; \
-		[ -n "$$CROSSCHECKAUTH_TEST_SERVER" ] && [ -n "$$CROSSCHECKAUTH_TEST_TOKEN" ] || { echo 'testenv.sh up named no server to test against, so the live tests would only have skipped'; exit 1; }; \
+		[ -n "$$CROSS_CHECK_AUTH_TEST_SERVER" ] && [ -n "$$CROSS_CHECK_AUTH_TEST_TOKEN" ] || { echo 'testenv.sh up named no server to test against, so the live tests would only have skipped'; exit 1; }; \
 		go test -tags acceptance -count=1 ./acceptance/ -timeout ${TEST_TIMEOUT} -v
 
 # coverage is written under .coverage (gitignored); the coverage workflow reads the total

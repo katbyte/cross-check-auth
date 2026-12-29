@@ -1,4 +1,4 @@
-# Used by goreleaser (dockers_v2 in .goreleaser.yaml) to publish ghcr.io/katbyte/crosscheckauth on
+# Used by goreleaser (dockers_v2 in .goreleaser.yaml) to publish ghcr.io/katbyte/cross-check-auth on
 # tag: the build context holds the prebuilt binary per platform, so this only copies it onto
 # alpine. Dockerfile (from source) is what make docker uses; keep the two final stages in sync.
 # alpine comes from Google's mirror of Docker Hub, which does not turn a shared release runner
@@ -7,11 +7,11 @@ FROM mirror.gcr.io/library/alpine:3.25
 RUN apk add --no-cache ca-certificates tzdata \
     && adduser -D -H -u 65532 crosscheck
 ARG TARGETPLATFORM
-COPY $TARGETPLATFORM/crosscheckauth /usr/local/bin/crosscheckauth
+COPY $TARGETPLATFORM/cross-check-auth /usr/local/bin/cross-check-auth
 USER crosscheck
-ENV CROSSCHECKAUTH_LISTEN=:8099
+ENV CROSS_CHECK_AUTH_LISTEN=:8099
 EXPOSE 8099
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
   CMD wget -q --spider http://127.0.0.1:8099/healthz || exit 1
-ENTRYPOINT ["crosscheckauth"]
+ENTRYPOINT ["cross-check-auth"]
 CMD ["serve"]

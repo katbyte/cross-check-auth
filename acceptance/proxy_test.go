@@ -195,8 +195,12 @@ func TestWatchingRefusesNothing(t *testing.T) {
 type accessLine struct {
 	RequestPath      string
 	DownstreamStatus int
-	User             string `json:"request_X-Crosscheckauth-User"`
-	From             string `json:"request_X-Crosscheckauth-User-From"`
+	// OriginStatus is the server's own answer, and 0 for a request that never reached it
+	OriginStatus int
+	User         string `json:"request_X-Cross-Check-Auth-User"`
+	From         string `json:"request_X-Cross-Check-Auth-User-From"`
+	// RefusedFrom is what a refusal itself said of the address, which nothing a request sends can set
+	RefusedFrom string `json:"downstream_X-Cross-Check-Auth-User-From"`
 }
 
 // accessLog is Traefik's access log for requests to a path.
@@ -226,10 +230,10 @@ func TestTheProxyLogsWhoIsSignedIn(t *testing.T) {
 	keyed, keyless := as(t).api+"/Items/Counts", "/web/manifest.json"
 
 	// a name the request brings with it is thrown away: only the program's word reaches the log and the server
-	if got := ask(t, proxy, http.MethodGet, keyed, append(as(t).withKey(key), "X-Crosscheckauth-User", "mallory", "X-Crosscheckauth-User-From", "key")...); got.status != http.StatusOK {
+	if got := ask(t, proxy, http.MethodGet, keyed, append(as(t).withKey(key), "X-Cross-Check-Auth-User", "mallory", "X-Cross-Check-Auth-User-From", "key")...); got.status != http.StatusOK {
 		t.Fatalf("%s with the key: %d", keyed, got.status)
 	}
-	if got := ask(t, proxy, http.MethodGet, keyless, "X-Crosscheckauth-User", "mallory", "X-Crosscheckauth-User-From", "key"); got.status != http.StatusOK {
+	if got := ask(t, proxy, http.MethodGet, keyless, "X-Cross-Check-Auth-User", "mallory", "X-Cross-Check-Auth-User-From", "key"); got.status != http.StatusOK {
 		t.Fatalf("%s with no key: %d", keyless, got.status)
 	}
 
@@ -247,6 +251,83 @@ func TestTheProxyLogsWhoIsSignedIn(t *testing.T) {
 	}
 	if len(without) == 0 || without[len(without)-1].User != viewer || without[len(without)-1].From != "memory" {
 		t.Errorf("the access log for the request with no key: %+v, want it put down to %s from memory", without, viewer)
+	}
+}
+
+// A refusal in the proxy's log says whether the address is a known one, which is what tells a signed-in user's app from a stranger. The names
+// on the request's side of a refused line are whatever the request brought, so the answer's side is the one to read.
+func TestTheProxyLogsWhetherARefusalIsFromAKnownAddress(t *testing.T) {
+	live(t)
+	gate(t)
+
+	// addresses no other test asks for, so the lines found are this test's
+	stranger, known := as(t).api+"/Items/Counts?refused=stranger", as(t).api+"/Items/Counts?refused=known"
+
+	if got := ask(t, proxy, http.MethodGet, stranger, "X-Cross-Check-Auth-User", viewer, "X-Cross-Check-Auth-User-From", "memory"); got.status != http.StatusUnauthorized {
+		t.Fatalf("%s with no key, before anyone signed in: %d", stranger, got.status)
+	}
+
+	key := signIn(t, proxy, viewer, "acceptance-laptop")
+	if got := ask(t, proxy, http.MethodGet, as(t).api+"/Items/Counts", as(t).withKey(key)...); got.status != http.StatusOK {
+		t.Fatalf("with the key: %d", got.status)
+	}
+	if got := ask(t, proxy, http.MethodGet, known); got.status != http.StatusUnauthorized {
+		t.Fatalf("%s with no key, after signing in: %d", known, got.status)
+	}
+
+	// Traefik writes its log a moment after it answers
+	var before, after []accessLine
+	for range 50 {
+		if before, after = accessLog(t, stranger), accessLog(t, known); len(before) > 0 && len(after) > 0 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	if len(before) == 0 || before[len(before)-1].DownstreamStatus != http.StatusUnauthorized || before[len(before)-1].RefusedFrom != "" {
+		t.Errorf("the access log for a refusal before anyone signed in: %+v, want a 401 that says nothing of the address, whatever the request claimed", before)
+	}
+	if len(after) == 0 || after[len(after)-1].DownstreamStatus != http.StatusUnauthorized || after[len(after)-1].RefusedFrom != "memory" {
+		t.Errorf("the access log for a refusal after signing in: %+v, want a 401 that says the address is known from memory", after)
+	}
+}
+
+// A path an app in use asks for with no key reaches the server only from an address a key was just accepted from. Before that it is refused
+// like any other, so a stranger gets nowhere with it.
+func TestAnAppInUseIsPassedWithoutItsKey(t *testing.T) {
+	live(t)
+	if as(t).bypass == "" {
+		t.Skip("this kind of server lists no such path")
+	}
+	gate(t)
+
+	// addresses no other test asks for, so the lines found are this test's
+	stranger, known := as(t).bypass+"?asked=stranger", as(t).bypass+"?asked=known"
+
+	if got := ask(t, proxy, http.MethodGet, stranger); got.status != http.StatusUnauthorized {
+		t.Fatalf("%s with no key, before anyone signed in: %d", stranger, got.status)
+	}
+
+	key := signIn(t, proxy, viewer, "acceptance-tv")
+	if got := ask(t, proxy, http.MethodGet, as(t).api+"/Items/Counts", as(t).withKey(key)...); got.status != http.StatusOK {
+		t.Fatalf("with the key: %d", got.status)
+	}
+	ask(t, proxy, http.MethodGet, known)
+
+	// Traefik writes its log a moment after it answers
+	var before, after []accessLine
+	for range 50 {
+		if before, after = accessLog(t, stranger), accessLog(t, known); len(before) > 0 && len(after) > 0 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	if len(before) == 0 || before[len(before)-1].OriginStatus != 0 || before[len(before)-1].RefusedFrom != "" {
+		t.Errorf("the access log before anyone signed in: %+v, want a request that never reached the server", before)
+	}
+	if len(after) == 0 || after[len(after)-1].OriginStatus == 0 || after[len(after)-1].User != viewer || after[len(after)-1].From != "memory" {
+		t.Errorf("the access log after signing in: %+v, want a request the server answered, put down to %s from memory", after, viewer)
 	}
 }
 

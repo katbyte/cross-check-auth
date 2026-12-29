@@ -8,15 +8,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/katbyte/crosscheckauth/lib/kinds"
-	"github.com/katbyte/crosscheckauth/lib/kinds/jellyfin"
-	"github.com/katbyte/crosscheckauth/lib/kinds/jellyfin/jellyfintest"
+	"github.com/katbyte/cross-check-auth/lib/plugins"
+	"github.com/katbyte/cross-check-auth/lib/plugins/jellyfin"
+	"github.com/katbyte/cross-check-auth/lib/plugins/jellyfin/jellyfintest"
 )
 
 // junk is a key shaped like a real one that no server gave out.
 const junk = "0123456789abcdef0123456789abcdef"
 
-// of is the Jellyfin kind pointed at the stand-in.
+// of is the Jellyfin plug-in pointed at the stand-in.
 func of(t *testing.T, s *jellyfintest.Server) *jellyfin.Jellyfin {
 	t.Helper()
 
@@ -32,8 +32,8 @@ func must[T any](v T, err error) T {
 }
 
 // request is a viewer's request for an address, with these headers as name, value pairs.
-func request(method, address string, headers ...string) *kinds.Request {
-	r := &kinds.Request{Method: method, Header: http.Header{}}
+func request(method, address string, headers ...string) *plugins.Request {
+	r := &plugins.Request{Method: method, Header: http.Header{}}
 	r.Path, r.Query, _ = strings.Cut(address, "?")
 
 	for i := 0; i+1 < len(headers); i += 2 {
@@ -52,10 +52,10 @@ func TestKeysAreFoundWhereJellyfinReadsThem(t *testing.T) {
 	kind := jellyfin.New(jellyfin.Options{})
 
 	for name, c := range map[string]struct {
-		r      *kinds.Request
+		r      *plugins.Request
 		found  []string
 		header http.Header
-		params []kinds.Param
+		params []plugins.Param
 	}{
 		"nothing":                            {r: request("GET", "/Items")},
 		"the sign-in header":                 {r: request("GET", "/Items", "Authorization", `MediaBrowser Client="Jellyfin Web", Device="Sam's laptop, the new one", DeviceId="d1", Version="12.4", Token="k1"`), found: []string{"header Authorization"}, header: http.Header{"Authorization": {`MediaBrowser Token="k1"`}}},
@@ -70,18 +70,18 @@ func TestKeysAreFoundWhereJellyfinReadsThem(t *testing.T) {
 		"no scheme":                          {r: request("GET", "/Items", "Authorization", `Token="k1"`)},
 		"a browser's own sign-in":            {r: request("GET", "/Items", "Authorization", "Basic dXNlcjpwYXNz")},
 		"a bearer token":                     {r: request("GET", "/Items", "Authorization", "Bearer k1")},
-		"ApiKey in the address":              {r: request("GET", "/Items?Limit=1&ApiKey=k1"), found: []string{"address apikey"}, params: []kinds.Param{{Name: "apikey", Value: "k1"}}},
-		"ApiKey in lower case":               {r: request("GET", "/Items?apikey=k1"), found: []string{"address apikey"}, params: []kinds.Param{{Name: "apikey", Value: "k1"}}},
-		"ApiKey percent-encoded":             {r: request("GET", "/Items?Api%4bey=k%31"), found: []string{"address apikey"}, params: []kinds.Param{{Name: "apikey", Value: "k1"}}},
+		"ApiKey in the address":              {r: request("GET", "/Items?Limit=1&ApiKey=k1"), found: []string{"address apikey"}, params: []plugins.Param{{Name: "apikey", Value: "k1"}}},
+		"ApiKey in lower case":               {r: request("GET", "/Items?apikey=k1"), found: []string{"address apikey"}, params: []plugins.Param{{Name: "apikey", Value: "k1"}}},
+		"ApiKey percent-encoded":             {r: request("GET", "/Items?Api%4bey=k%31"), found: []string{"address apikey"}, params: []plugins.Param{{Name: "apikey", Value: "k1"}}},
 		"the older sign-in header":           {r: request("GET", "/Items", "X-Emby-Authorization", `Emby Client="a", Token="k1"`), found: []string{"header X-Emby-Authorization"}, header: http.Header{"X-Emby-Authorization": {`Emby Token="k1"`}}},
 		"the older token header":             {r: request("GET", "/Items", "X-Emby-Token", "k1"), found: []string{"header X-Emby-Token"}, header: http.Header{"X-Emby-Token": {"k1"}}},
 		"the oldest token header":            {r: request("GET", "/Items", "X-MediaBrowser-Token", "k1"), found: []string{"header X-Mediabrowser-Token"}, header: http.Header{"X-Mediabrowser-Token": {"k1"}}},
-		"the older api_key":                  {r: request("GET", "/Items?api_key=k1"), found: []string{"address api_key"}, params: []kinds.Param{{Name: "api_key", Value: "k1"}}},
+		"the older api_key":                  {r: request("GET", "/Items?api_key=k1"), found: []string{"address api_key"}, params: []plugins.Param{{Name: "api_key", Value: "k1"}}},
 		"Emby's X-Emby-Token in the address": {r: request("GET", "/Items?X-Emby-Token=k1")},
 		"an empty key":                       {r: request("GET", "/Items?ApiKey=", "X-Emby-Token", "")},
 		"a cookie":                           {r: request("GET", "/Items", "Cookie", "ApiKey=k1")},
-		"two at once":                        {r: request("GET", "/Items?ApiKey=k2", "Authorization", `MediaBrowser Token="k1"`), found: []string{"header Authorization", "address apikey"}, header: http.Header{"Authorization": {`MediaBrowser Token="k1"`}}, params: []kinds.Param{{Name: "apikey", Value: "k2"}}},
-		"one place twice":                    {r: request("GET", "/Items?ApiKey=k1&ApiKey=k2"), found: []string{"address apikey", "address apikey"}, params: []kinds.Param{{Name: "apikey", Value: "k1"}, {Name: "apikey", Value: "k2"}}},
+		"two at once":                        {r: request("GET", "/Items?ApiKey=k2", "Authorization", `MediaBrowser Token="k1"`), found: []string{"header Authorization", "address apikey"}, header: http.Header{"Authorization": {`MediaBrowser Token="k1"`}}, params: []plugins.Param{{Name: "apikey", Value: "k2"}}},
+		"one place twice":                    {r: request("GET", "/Items?ApiKey=k1&ApiKey=k2"), found: []string{"address apikey", "address apikey"}, params: []plugins.Param{{Name: "apikey", Value: "k1"}, {Name: "apikey", Value: "k2"}}},
 	} {
 		keys := kind.Keys(c.r)
 
@@ -114,7 +114,7 @@ func TestAMalformedKeyIsMarked(t *testing.T) {
 
 	kind := jellyfin.New(jellyfin.Options{})
 
-	for name, r := range map[string]*kinds.Request{
+	for name, r := range map[string]*plugins.Request{
 		"a space in the address":     request("GET", "/Items?ApiKey=two+words"),
 		"far too long":               request("GET", "/Items?ApiKey="+strings.Repeat("a", 500)),
 		"a space in the header":      request("GET", "/Items", "Authorization", `MediaBrowser Token=" k1 "`),
@@ -142,7 +142,7 @@ func TestAskAcceptsTheKeysJellyfinGaveOut(t *testing.T) {
 	kind := of(t, s)
 
 	for name, c := range map[string]struct {
-		r        *kinds.Request
+		r        *plugins.Request
 		accepted bool
 		user     string
 	}{
@@ -180,7 +180,7 @@ func TestTheOlderPlacesCountWhenTheServerSaysSo(t *testing.T) {
 	kind := of(t, s)
 
 	for name, c := range map[string]struct {
-		r        *kinds.Request
+		r        *plugins.Request
 		accepted bool
 	}{
 		"api_key in the address":                         {request("GET", "/Items?api_key="+alice), true},
@@ -280,7 +280,7 @@ func TestAServerThatCannotBeAskedIsAnError(t *testing.T) {
 		kind := of(t, s)
 		breakIt(s)
 
-		for _, r := range []*kinds.Request{request("GET", "/Items?ApiKey="+key), request("GET", "/Items", "Authorization", `MediaBrowser Token="`+key+`"`), request("GET", "/Items", "X-Emby-Token", key)} {
+		for _, r := range []*plugins.Request{request("GET", "/Items?ApiKey="+key), request("GET", "/Items", "Authorization", `MediaBrowser Token="`+key+`"`), request("GET", "/Items", "X-Emby-Token", key)} {
 			answer, err := kind.Ask(t.Context(), kind.Keys(r))
 			if err == nil || answer.Accepted {
 				t.Errorf("%s: accepted %v with no error, want an error", name, answer.Accepted)

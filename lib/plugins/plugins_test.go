@@ -1,4 +1,4 @@
-package kinds_test
+package plugins_test
 
 import (
 	"net/http"
@@ -6,21 +6,21 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/katbyte/crosscheckauth/lib/kinds"
+	"github.com/katbyte/cross-check-auth/lib/plugins"
 )
 
 // An address's parameters are read decoded and in the order sent, and one that cannot be decoded is left out rather than guessed at.
 func TestParamsAreDecodedInOrder(t *testing.T) {
 	t.Parallel()
 
-	r := &kinds.Request{Query: "b=2&%61pi_key=k%31&bad=%zz&%zz=1&=nameless&flag&a=x+y&a=second"}
-	want := []kinds.Param{{Name: "b", Value: "2"}, {Name: "api_key", Value: "k1"}, {Name: "flag", Value: ""}, {Name: "a", Value: "x y"}, {Name: "a", Value: "second"}}
+	r := &plugins.Request{Query: "b=2&%61pi_key=k%31&bad=%zz&%zz=1&=nameless&flag&a=x+y&a=second"}
+	want := []plugins.Param{{Name: "b", Value: "2"}, {Name: "api_key", Value: "k1"}, {Name: "flag", Value: ""}, {Name: "a", Value: "x y"}, {Name: "a", Value: "second"}}
 
 	if got := r.Params(); !slices.Equal(got, want) {
 		t.Errorf("Params() = %v, want %v", got, want)
 	}
 
-	if got := (&kinds.Request{}).Params(); len(got) != 0 {
+	if got := (&plugins.Request{}).Params(); len(got) != 0 {
 		t.Errorf("an address with no parameters has %v", got)
 	}
 }
@@ -31,20 +31,20 @@ func TestWellFormed(t *testing.T) {
 	t.Parallel()
 
 	for key, want := range map[string]bool{
-		"0123456789abcdef0123456789abcdef":  true,
-		"A-key_with.other~marks":            true,
-		strings.Repeat("a", kinds.MaxKey):   true,
-		"":                                  false,
-		strings.Repeat("a", kinds.MaxKey+1): false,
-		"two words":                         false,
-		`quo"te`:                            false,
-		"com,ma":                            false,
-		`back\slash`:                        false,
-		"new\nline":                         false,
-		"tab\t":                             false,
-		"cl\u00e9":                          false,
+		"0123456789abcdef0123456789abcdef":    true,
+		"A-key_with.other~marks":              true,
+		strings.Repeat("a", plugins.MaxKey):   true,
+		"":                                    false,
+		strings.Repeat("a", plugins.MaxKey+1): false,
+		"two words":                           false,
+		`quo"te`:                              false,
+		"com,ma":                              false,
+		`back\slash`:                          false,
+		"new\nline":                           false,
+		"tab\t":                               false,
+		"cl\u00e9":                            false,
 	} {
-		if got := kinds.WellFormed(key); got != want {
+		if got := plugins.WellFormed(key); got != want {
 			t.Errorf("WellFormed(%q) = %v, want %v", key, got, want)
 		}
 	}
@@ -54,20 +54,20 @@ func TestWellFormed(t *testing.T) {
 func TestHashTellsKeysApart(t *testing.T) {
 	t.Parallel()
 
-	base := kinds.Keys{Header: http.Header{"X-Emby-Token": {"one"}}, Params: []kinds.Param{{Name: "api_key", Value: "two"}}, Device: "phone"}
-	same := kinds.Keys{Found: []string{"only for the log"}, Header: http.Header{"X-Emby-Token": {"one"}}, Params: []kinds.Param{{Name: "api_key", Value: "two"}}, Device: "phone"}
+	base := plugins.Keys{Header: http.Header{"X-Emby-Token": {"one"}}, Params: []plugins.Param{{Name: "api_key", Value: "two"}}, Device: "phone"}
+	same := plugins.Keys{Found: []string{"only for the log"}, Header: http.Header{"X-Emby-Token": {"one"}}, Params: []plugins.Param{{Name: "api_key", Value: "two"}}, Device: "phone"}
 
 	if base.Hash() != same.Hash() {
 		t.Error("the same keys in the same places hash apart")
 	}
 
-	for name, other := range map[string]kinds.Keys{
+	for name, other := range map[string]plugins.Keys{
 		"another key in the header":    {Header: http.Header{"X-Emby-Token": {"other"}}, Params: base.Params, Device: "phone"},
 		"the header's key given twice": {Header: http.Header{"X-Emby-Token": {"one", "one"}}, Params: base.Params, Device: "phone"},
 		"another header":               {Header: http.Header{"Authorization": {"one"}}, Params: base.Params, Device: "phone"},
-		"another key in the address":   {Header: base.Header, Params: []kinds.Param{{Name: "api_key", Value: "other"}}, Device: "phone"},
-		"another parameter":            {Header: base.Header, Params: []kinds.Param{{Name: "x-emby-token", Value: "two"}}, Device: "phone"},
-		"the keys swapped over":        {Header: http.Header{"X-Emby-Token": {"two"}}, Params: []kinds.Param{{Name: "api_key", Value: "one"}}, Device: "phone"},
+		"another key in the address":   {Header: base.Header, Params: []plugins.Param{{Name: "api_key", Value: "other"}}, Device: "phone"},
+		"another parameter":            {Header: base.Header, Params: []plugins.Param{{Name: "x-emby-token", Value: "two"}}, Device: "phone"},
+		"the keys swapped over":        {Header: http.Header{"X-Emby-Token": {"two"}}, Params: []plugins.Param{{Name: "api_key", Value: "one"}}, Device: "phone"},
 		"another device":               {Header: base.Header, Params: base.Params, Device: "tablet"},
 		"no keys at all":               {},
 	} {
@@ -102,10 +102,23 @@ func TestPlain(t *testing.T) {
 		"/web/caf\u00e9":          false,
 		"/web/\x00":               false,
 	} {
-		if got := kinds.Plain(path); got != want {
+		if got := plugins.Plain(path); got != want {
 			t.Errorf("Plain(%q) = %v, want %v", path, got, want)
 		}
 	}
+}
+
+// A path is open to everyone or a bypass for a known address, never both.
+func TestAPathIsNotBothOpenAndABypass(t *testing.T) {
+	t.Parallel()
+
+	defer func() {
+		if recover() == nil {
+			t.Error("a path that is both open and a bypass was taken")
+		}
+	}()
+
+	plugins.NewTable(plugins.Path{Template: "/x", Open: true, Bypass: true, Why: "both"})
 }
 
 // A template matches the paths it stands for and no others: each {Name} is part of one segment, a closing /* is everything below, the case of
@@ -113,12 +126,12 @@ func TestPlain(t *testing.T) {
 func TestTableMatch(t *testing.T) {
 	t.Parallel()
 
-	table := kinds.NewTable(
-		kinds.Path{Methods: []string{"GET", "HEAD"}, Template: "/Videos/{Id}/Subtitles/{Index}/Stream.{Format}", Why: "subtitles"},
-		kinds.Path{Methods: []string{"GET"}, Template: "/", Open: true, Why: "front"},
-		kinds.Path{Methods: []string{"GET"}, Template: "/web/*", Open: true, Why: "files"},
-		kinds.Path{Methods: []string{"POST"}, Template: "/Users/AuthenticateByName", Open: true, Why: "sign-in"},
-		kinds.Path{Methods: []string{"OPTIONS"}, Template: "/*", Open: true, Why: "preflight"},
+	table := plugins.NewTable(
+		plugins.Path{Methods: []string{"GET", "HEAD"}, Template: "/Videos/{Id}/Subtitles/{Index}/Stream.{Format}", Why: "subtitles"},
+		plugins.Path{Methods: []string{"GET"}, Template: "/", Open: true, Why: "front"},
+		plugins.Path{Methods: []string{"GET"}, Template: "/web/*", Open: true, Why: "files"},
+		plugins.Path{Methods: []string{"POST"}, Template: "/Users/AuthenticateByName", Open: true, Why: "sign-in"},
+		plugins.Path{Methods: []string{"OPTIONS"}, Template: "/*", Open: true, Why: "preflight"},
 	)
 
 	for _, c := range []struct {

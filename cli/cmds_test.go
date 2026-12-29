@@ -14,11 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/katbyte/crosscheckauth/lib/gate"
-	"github.com/katbyte/crosscheckauth/lib/kinds"
-	"github.com/katbyte/crosscheckauth/lib/kinds/emby"
-	"github.com/katbyte/crosscheckauth/lib/kinds/emby/embytest"
-	"github.com/katbyte/crosscheckauth/lib/kinds/jellyfin"
+	"github.com/katbyte/cross-check-auth/lib/gate"
+	"github.com/katbyte/cross-check-auth/lib/plugins"
+	"github.com/katbyte/cross-check-auth/lib/plugins/emby/embytest"
 	"github.com/katbyte/go-kt/version"
 )
 
@@ -62,10 +60,10 @@ func run(t *testing.T, args ...string) (string, error) {
 //
 //nolint:paralleltest // alone sets the process's environment
 func TestVersion(t *testing.T) {
-	write(t, alone(t), ".crosscheckauth", "NOT_A_SETTING=1\n")
+	write(t, alone(t), ".cross-check-auth", "NOT_A_SETTING=1\n")
 
 	printed, err := run(t, "version")
-	if err != nil || !strings.HasPrefix(printed, "crosscheckauth "+version.Version) {
+	if err != nil || !strings.HasPrefix(printed, "cross-check-auth "+version.Version) {
 		t.Errorf("version printed %q (%v)", printed, err)
 	}
 
@@ -92,10 +90,15 @@ func TestPathsListsEveryPathWithItsReason(t *testing.T) {
 			t.Fatalf("the two lists are not both there:\n%s", printed)
 		}
 
+		unchecked, bypass, _ := strings.Cut(unchecked, "Paths an app asks for with no key while it is in use.")
+
 		for _, p := range kind.Paths() {
 			part := unchecked
-			if p.Open {
+			switch {
+			case p.Open:
 				part = open
+			case p.Bypass:
+				part = bypass
 			}
 
 			if !strings.Contains(part, "  "+p.Template+"\n") || !strings.Contains(part, p.Why) {
@@ -109,31 +112,32 @@ func TestPathsListsEveryPathWithItsReason(t *testing.T) {
 	}
 }
 
-// everyKind is each kind of server the program knows, by the name --kind takes.
-func everyKind() map[string]kinds.Kind {
-	return map[string]kinds.Kind{emby.Name: emby.New(emby.Options{}), jellyfin.Name: jellyfin.New(jellyfin.Options{})}
+// everyKind is each plug-in the program has, by the name --kind takes.
+func everyKind() map[string]plugins.Plugin {
+	every := map[string]plugins.Plugin{}
+	for name, plug := range plugged {
+		every[name] = plug(plugins.Options{})
+	}
+
+	return every
 }
 
 // The docs list every path the program does, with its reason, so a reader copying a route from them misses none.
 func TestTheDocsListEveryPath(t *testing.T) {
 	t.Parallel()
 
-	if len(everyKind()) != len(kindNames) {
-		t.Fatalf("the tests know %d kinds and the program %d", len(everyKind()), len(kindNames))
-	}
-
 	for name, kind := range everyKind() {
-		docs, err := os.ReadFile(filepath.Join("..", "docs", name+".md")) //nolint:gosec // G304: the page of a kind the program names
+		docs, err := os.ReadFile(filepath.Join("..", "lib", "plugins", name, "README.md")) //nolint:gosec // G304: the page of a plug-in the program has
 		if err != nil {
 			t.Fatal(err)
 		}
 
 		for _, p := range kind.Paths() {
 			if !strings.Contains(string(docs), "`"+p.Template+"`") {
-				t.Errorf("docs/%s.md does not list %s", name, p.Template)
+				t.Errorf("lib/plugins/%s/README.md does not list %s", name, p.Template)
 			}
 			if !strings.Contains(string(docs), p.Why) {
-				t.Errorf("docs/%s.md does not give the reason for %s: %s", name, p.Template, p.Why)
+				t.Errorf("lib/plugins/%s/README.md does not give the reason for %s: %s", name, p.Template, p.Why)
 			}
 		}
 	}

@@ -1,0 +1,40 @@
+# Every request to either server goes past that server's cross-check-auth before Traefik passes it on.
+# No path is listed here: a request needs a key the server accepts unless it is one of the few that carry none, such as signing in.
+---
+http:
+  routers:
+    emby:
+      rule: "Host(`emby.example.net`)"
+      entryPoints: [web]
+      middlewares: [cross-check-auth-emby]
+      service: emby
+    jellyfin:
+      rule: "Host(`jellyfin.example.net`)"
+      entryPoints: [web]
+      middlewares: [cross-check-auth-jellyfin]
+      service: jellyfin
+
+  middlewares:
+    cross-check-auth-emby:
+      forwardAuth:
+        address: "http://cross-check-auth-emby:8099/"
+        # who is signed in, copied onto the request in place of anything the request brought under these names
+        authResponseHeaders:
+          - X-Cross-Check-Auth-User
+          - X-Cross-Check-Auth-User-From
+    cross-check-auth-jellyfin:
+      forwardAuth:
+        address: "http://cross-check-auth-jellyfin:8099/"
+        authResponseHeaders:
+          - X-Cross-Check-Auth-User
+          - X-Cross-Check-Auth-User-From
+
+  services:
+    emby:
+      loadBalancer:
+        servers:
+          - url: "http://emby:8096"
+    jellyfin:
+      loadBalancer:
+        servers:
+          - url: "http://jellyfin:8096"

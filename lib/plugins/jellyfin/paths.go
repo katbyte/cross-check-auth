@@ -3,7 +3,7 @@ package jellyfin
 import (
 	"net/http"
 
-	"github.com/katbyte/crosscheckauth/lib/kinds"
+	"github.com/katbyte/cross-check-auth/lib/plugins"
 )
 
 // read is the methods of a request that only fetches.
@@ -23,7 +23,7 @@ const (
 
 // paths is every path of Jellyfin's the gate treats in a way of its own. Those not open are the ones Jellyfin answers without checking the key,
 // which a proxy that sends only some paths past the gate must include. The open ones matter once every request goes past it.
-var paths = []kinds.Path{
+var paths = []plugins.Path{
 	{Methods: read, Template: "/Videos/{ItemId}/stream", Why: whyStreams},
 	{Methods: read, Template: "/Videos/{ItemId}/stream.{Container}", Why: whyStreams},
 	{Methods: read, Template: "/Audio/{ItemId}/stream", Why: whyStreams},

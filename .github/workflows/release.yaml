@@ -3,21 +3,12 @@ name: release
 on:
   push:
     tags: ['v*']
-  # the tap formula is built from a tag's source tarball, not from the checkout,
-  # so it can be regenerated for any existing tag without cutting a new release
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Existing tag to publish the Homebrew formula for, e.g. v0.1.0'
-        required: true
-        type: string
 
 permissions:
   contents: read
 
 jobs:
   goreleaser:
-    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the release
@@ -62,22 +53,6 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  homebrew:
-    needs: goreleaser
-    if: always() && (github.event_name == 'workflow_dispatch' || needs.goreleaser.result == 'success')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: update tap formula (source build)
-        env:
-          TAG: ${{ inputs.tag || github.ref_name }}
-          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
-        # invoked through bash rather than as ./script so a missing execute bit
-        # cannot fail the release
-        run: bash ./.scripts/update-homebrew-formula.sh
 
   # the binary scan (main-binary-scan.yaml) goes red on main when the published release has a known
   # vulnerability, and only a release can clear it. rerun the failed jobs of the scan runs on main's head so

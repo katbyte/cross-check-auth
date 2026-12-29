@@ -2,15 +2,15 @@
 #
 # Bring up a throwaway Emby or Jellyfin in Docker with one film that has a
 # subtitle beside it, complete its setup wizard, mint an API key, make an
-# ordinary account, put a Traefik in front of it that asks crosscheckauth
+# ordinary account, put a Traefik in front of it that asks cross-check-auth
 # about every request, and print the environment the live tests need.
 #
-#   eval "$(CROSSCHECKAUTH_TEST_KIND=emby .scripts/testenv.sh up)"   # start, export CROSSCHECKAUTH_TEST_*
-#   CROSSCHECKAUTH_TEST_KIND=emby .scripts/testenv.sh down            # stop and remove everything
+#   eval "$(CROSS_CHECK_AUTH_TEST_KIND=emby .scripts/testenv.sh up)"   # start, export CROSS_CHECK_AUTH_TEST_*
+#   CROSS_CHECK_AUTH_TEST_KIND=emby .scripts/testenv.sh down            # stop and remove everything
 #
-# CROSSCHECKAUTH_TEST_KIND is emby or jellyfin; the two can be up at once.
+# CROSS_CHECK_AUTH_TEST_KIND is emby or jellyfin; the two can be up at once.
 #
-# crosscheckauth itself is not started here: the tests run it on this machine,
+# cross-check-auth itself is not started here: the tests run it on this machine,
 # with the settings each needs, at the address Traefik is told to ask.
 #
 # The server is given a proxy nothing listens on, so nothing it would ask of
@@ -19,37 +19,37 @@
 
 set -euo pipefail
 
-KIND="${CROSSCHECKAUTH_TEST_KIND:-}"
+KIND="${CROSS_CHECK_AUTH_TEST_KIND:-}"
 case "$KIND" in
   emby)
-    IMAGE="${CROSSCHECKAUTH_TEST_IMAGE:-emby/embyserver:latest}"
-    PORT="${CROSSCHECKAUTH_TEST_PORT:-19297}"
+    IMAGE="${CROSS_CHECK_AUTH_TEST_IMAGE:-emby/embyserver:latest}"
+    PORT="${CROSS_CHECK_AUTH_TEST_PORT:-19297}"
     INSIDE_PORT=8096
     ;;
   jellyfin)
-    IMAGE="${CROSSCHECKAUTH_TEST_IMAGE:-jellyfin/jellyfin:latest}"
-    PORT="${CROSSCHECKAUTH_TEST_PORT:-19397}"
+    IMAGE="${CROSS_CHECK_AUTH_TEST_IMAGE:-jellyfin/jellyfin:latest}"
+    PORT="${CROSS_CHECK_AUTH_TEST_PORT:-19397}"
     INSIDE_PORT=8096
     ;;
   *)
-    echo "CROSSCHECKAUTH_TEST_KIND=$KIND: want emby or jellyfin" >&2
+    echo "CROSS_CHECK_AUTH_TEST_KIND=$KIND: want emby or jellyfin" >&2
     exit 1
     ;;
 esac
 
-NAME="${CROSSCHECKAUTH_TEST_CONTAINER:-crosscheckauth-test-${KIND}}"
+NAME="${CROSS_CHECK_AUTH_TEST_CONTAINER:-cross-check-auth-test-${KIND}}"
 # the proxy in front of the server, and the network the two share
-PROXY_IMAGE="${CROSSCHECKAUTH_TEST_PROXY_IMAGE:-traefik:v3.7}"
+PROXY_IMAGE="${CROSS_CHECK_AUTH_TEST_PROXY_IMAGE:-traefik:v3.7}"
 PROXY_NAME="${NAME}-traefik"
-PROXY_PORT="${CROSSCHECKAUTH_TEST_PROXY_PORT:-$((PORT + 1))}"
+PROXY_PORT="${CROSS_CHECK_AUTH_TEST_PROXY_PORT:-$((PORT + 1))}"
 NETWORK="${NAME}-net"
-# where the tests run crosscheckauth, and Traefik asks it
-GATE_PORT="${CROSSCHECKAUTH_TEST_GATE_PORT:-$((PORT + 2))}"
+# where the tests run cross-check-auth, and Traefik asks it
+GATE_PORT="${CROSS_CHECK_AUTH_TEST_GATE_PORT:-$((PORT + 2))}"
 # not TMPDIR: on macOS that is /var/folders/..., which Docker does not share
 # by default, and the bind mounts silently come up empty
-DATA="${CROSSCHECKAUTH_TEST_DATA:-${HOME}/.cache/crosscheckauth/testenv/${KIND}}"
+DATA="${CROSS_CHECK_AUTH_TEST_DATA:-${HOME}/.cache/cross-check-auth/testenv/${KIND}}"
 ADMIN="wendy"
-PASSWORD="crosscheckauth-test"
+PASSWORD="cross-check-auth-test"
 # a second, ordinary account: the viewer whose key the tests check
 VIEWER="alice"
 FILM="Alien (1979)"
@@ -93,7 +93,10 @@ fixtures() {
   log "generating fixtures under ${DATA}"
   wipe_data
   mkdir -p "${DATA}/media/films/${FILM}" "${DATA}/config"
-  ffmpeg -nostdin -loglevel error -y -f lavfi -i "testsrc2=s=640x360:r=24" -f lavfi -i "sine=frequency=440:sample_rate=44100" -t 2 -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest "${DATA}/media/films/${FILM}/${FILM}.mkv"
+  # a file inside the film's own, as a film carries its subtitle fonts, and a poster beside it: both are things a server hands out
+  printf 'a file carried inside the film\n' > "${DATA}/attachment.txt"
+  ffmpeg -nostdin -loglevel error -y -f lavfi -i "testsrc2=s=640x360:r=24" -f lavfi -i "sine=frequency=440:sample_rate=44100" -t 2 -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest -attach "${DATA}/attachment.txt" -metadata:s:t mimetype=text/plain -metadata:s:t filename=attachment.txt "${DATA}/media/films/${FILM}/${FILM}.mkv"
+  ffmpeg -nostdin -loglevel error -y -f lavfi -i "testsrc2=s=600x900" -frames:v 1 "${DATA}/media/films/${FILM}/poster.jpg"
   printf '1\n00:00:00,000 --> 00:00:01,500\nIn space no one can hear you scream.\n' > "${DATA}/media/films/${FILM}/${FILM}.en.srt"
 }
 
@@ -116,10 +119,10 @@ pull_image() {
   }
 }
 
-# gate_address is where the tests must run crosscheckauth for Traefik, in its
+# gate_address is where the tests must run cross-check-auth for Traefik, in its
 # container, to reach it. Docker Desktop carries host.docker.internal to this
 # machine's own loopback. On Linux it is the address of Docker's bridge, so
-# that is where crosscheckauth has to listen.
+# that is where cross-check-auth has to listen.
 gate_address() {
   if [ "$(uname)" = "Linux" ]; then
     echo "$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}'):${GATE_PORT}"
@@ -129,7 +132,7 @@ gate_address() {
 }
 
 # proxy starts Traefik in front of the server. Every request goes past
-# crosscheckauth first, and the names it answers a pass with are copied onto
+# cross-check-auth first, and the names it answers a pass with are copied onto
 # the request and kept in the access log. docs/proxies.md gives a reader this
 # same configuration, so what is tested is what is documented.
 proxy() {
@@ -141,15 +144,15 @@ http:
     media:
       rule: "PathPrefix(\`/\`)"
       entryPoints: [web]
-      middlewares: [crosscheckauth]
+      middlewares: [cross-check-auth]
       service: media
   middlewares:
-    crosscheckauth:
+    cross-check-auth:
       forwardAuth:
         address: "http://host.docker.internal:${GATE_PORT}/"
         authResponseHeaders:
-          - X-Crosscheckauth-User
-          - X-Crosscheckauth-User-From
+          - X-Cross-Check-Auth-User
+          - X-Cross-Check-Auth-User-From
   services:
     media:
       loadBalancer:
@@ -163,8 +166,8 @@ YAML
     --providers.file.filename=/etc/traefik/dynamic/dynamic.yml \
     --accesslog=true --accesslog.format=json \
     --accesslog.fields.headers.defaultmode=drop \
-    --accesslog.fields.headers.names.X-Crosscheckauth-User=keep \
-    --accesslog.fields.headers.names.X-Crosscheckauth-User-From=keep >/dev/null
+    --accesslog.fields.headers.names.X-Cross-Check-Auth-User=keep \
+    --accesslog.fields.headers.names.X-Cross-Check-Auth-User-From=keep >/dev/null
 
   # with nothing listening where it asks, Traefik refuses: any answer at all says it is up
   wait_for "the proxy to answer" 30 "curl -s -o /dev/null ${PROXY_URL}/"
@@ -242,13 +245,13 @@ up() {
 
   log "logging in"
   local login access key
-  login=$(curl -fsS -X POST "${URL}/Users/AuthenticateByName" -H 'Content-Type: application/json' -H 'X-Emby-Authorization: MediaBrowser Client="crosscheckauth-testenv", Device="testenv", DeviceId="testenv", Version="0"' -H 'Authorization: MediaBrowser Client="crosscheckauth-testenv", Device="testenv", DeviceId="testenv", Version="0"' -d "$(jq -n --arg u "$ADMIN" --arg p "$PASSWORD" '{Username: $u, Pw: $p}')")
+  login=$(curl -fsS -X POST "${URL}/Users/AuthenticateByName" -H 'Content-Type: application/json' -H 'X-Emby-Authorization: MediaBrowser Client="cross-check-auth-testenv", Device="testenv", DeviceId="testenv", Version="0"' -H 'Authorization: MediaBrowser Client="cross-check-auth-testenv", Device="testenv", DeviceId="testenv", Version="0"' -d "$(jq -n --arg u "$ADMIN" --arg p "$PASSWORD" '{Username: $u, Pw: $p}')")
   access=$(echo "$login" | jq -r '.AccessToken')
   [ "$access" != "null" ] || { echo "no AccessToken in the login response" >&2; exit 1; }
 
   log "creating an API key"
-  api POST "/Auth/Keys?app=crosscheckauth-test" "" "$access" >/dev/null
-  key=$(api GET /Auth/Keys "" "$access" | jq -r '.Items[] | select(.AppName == "crosscheckauth-test") | .AccessToken' | head -1)
+  api POST "/Auth/Keys?app=cross-check-auth-test" "" "$access" >/dev/null
+  key=$(api GET /Auth/Keys "" "$access" | jq -r '.Items[] | select(.AppName == "cross-check-auth-test") | .AccessToken' | head -1)
   [ -n "$key" ] && [ "$key" != "null" ] || { echo "no API key in the response" >&2; exit 1; }
 
   log "creating user ${VIEWER}"
@@ -263,23 +266,30 @@ up() {
 
   log "adding the films library"
   api POST "/Library/VirtualFolders?name=Films&collectionType=movies&refreshLibrary=true" '{"LibraryOptions":{"PathInfos":[{"Path":"/media/films"}]}}' "$key" >/dev/null
-  wait_for "the film to be scanned" 60 "[ \"\$(film_count '${key}')\" = 1 ]"
+  # a scan that starts before the server has taken in the new folder finds nothing, and is not run again by itself: ask for another now and then
+  log "waiting for the film to be scanned"
+  for try in $(seq 60); do
+    [ "$(film_count "$key" || true)" = 1 ] && break
+    [ $((try % 5)) -eq 0 ] && { api POST /Library/Refresh "" "$key" >/dev/null || true; }
+    sleep 2
+  done
+  [ "$(film_count "$key" || true)" = 1 ] || { echo "timed out waiting for the film to be scanned" >&2; logs; exit 1; }
 
   proxy
 
   # consumed with eval "$(.scripts/testenv.sh up)"
-  echo "export CROSSCHECKAUTH_TEST_KIND='${KIND}'"
-  echo "export CROSSCHECKAUTH_TEST_SERVER='${URL}'"
-  echo "export CROSSCHECKAUTH_TEST_TOKEN='${key}'"
-  echo "export CROSSCHECKAUTH_TEST_ADMIN='${ADMIN}'"
-  echo "export CROSSCHECKAUTH_TEST_VIEWER='${VIEWER}'"
-  echo "export CROSSCHECKAUTH_TEST_PASSWORD='${PASSWORD}'"
-  # the same server through Traefik, and where Traefik asks crosscheckauth
-  echo "export CROSSCHECKAUTH_TEST_PROXY='${PROXY_URL}'"
-  echo "export CROSSCHECKAUTH_TEST_LISTEN='$(gate_address)'"
+  echo "export CROSS_CHECK_AUTH_TEST_KIND='${KIND}'"
+  echo "export CROSS_CHECK_AUTH_TEST_SERVER='${URL}'"
+  echo "export CROSS_CHECK_AUTH_TEST_TOKEN='${key}'"
+  echo "export CROSS_CHECK_AUTH_TEST_ADMIN='${ADMIN}'"
+  echo "export CROSS_CHECK_AUTH_TEST_VIEWER='${VIEWER}'"
+  echo "export CROSS_CHECK_AUTH_TEST_PASSWORD='${PASSWORD}'"
+  # the same server through Traefik, and where Traefik asks cross-check-auth
+  echo "export CROSS_CHECK_AUTH_TEST_PROXY='${PROXY_URL}'"
+  echo "export CROSS_CHECK_AUTH_TEST_LISTEN='$(gate_address)'"
   # for the tests that stop the server answering, and read the proxy's log
-  echo "export CROSSCHECKAUTH_TEST_CONTAINER='${NAME}'"
-  echo "export CROSSCHECKAUTH_TEST_PROXY_CONTAINER='${PROXY_NAME}'"
+  echo "export CROSS_CHECK_AUTH_TEST_CONTAINER='${NAME}'"
+  echo "export CROSS_CHECK_AUTH_TEST_PROXY_CONTAINER='${PROXY_NAME}'"
 }
 
 down() {
@@ -294,5 +304,5 @@ case "${1:-up}" in
   down) down ;;
   logs) logs ;;           # what the server wrote about itself, for a failing run
   image) echo "$IMAGE" ;; # the image this kind runs, for a docker pull
-  *) echo "usage: CROSSCHECKAUTH_TEST_KIND=emby|jellyfin $0 [up|down|logs|image]" >&2; exit 1 ;;
+  *) echo "usage: CROSS_CHECK_AUTH_TEST_KIND=emby|jellyfin $0 [up|down|logs|image]" >&2; exit 1 ;;
 esac

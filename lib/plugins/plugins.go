@@ -1,6 +1,6 @@
-// Package kinds is what the gate needs to know of a kind of media server, and all it knows: where a request carries its key, the door of the server
-// that key is tried on, and the paths the server treats in a way of its own. Each kind is a package beside this one.
-package kinds
+// Package plugins is what the gate needs to know of a kind of server, and all it knows: where a request carries its key, the door of the server
+// that key is tried on, and the paths the server treats in a way of its own. Each kind of server is a plug-in: a folder beside this file.
+package plugins
 
 import (
 	"context"
@@ -10,10 +10,25 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/katbyte/go-kt/httpc"
 )
 
-// Kind is one kind of media server.
-type Kind interface {
+// Options are what every plug-in is made with.
+type Options struct {
+	// Server is the server's own address.
+	Server *url.URL
+	// Timeout is how long the server has to answer a door; 0 is five seconds.
+	Timeout time.Duration
+	// Log is where each exchange with the server is traced, keys blanked. Nil logs nothing.
+	Log httpc.Logger
+	// Base sends the requests in a test; nil is the usual transport.
+	Base http.RoundTripper
+}
+
+// Plugin is one kind of server.
+type Plugin interface {
 	// Name is the kind as --kind takes it.
 	Name() string
 	// Keys finds what a request signs in with.

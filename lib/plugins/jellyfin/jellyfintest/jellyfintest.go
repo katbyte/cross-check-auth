@@ -1,5 +1,5 @@
 // Package jellyfintest is a stand-in for a Jellyfin server that judges keys the way a real one was measured to: which places it reads a key
-// from, which wins when a request carries two, and what its doors answer a user, an API key and a stranger. The tests of the Jellyfin kind ask it
+// from, which wins when a request carries two, and what its doors answer a user, an API key and a stranger. The tests of the Jellyfin plug-in ask it
 // in a real server's place.
 package jellyfintest
 

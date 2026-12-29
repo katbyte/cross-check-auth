@@ -7,7 +7,7 @@
 .coverage
 .capture
 dist
-crosscheckauth
+cross-check-auth
 *.md
 docker-compose.yml
 .env*

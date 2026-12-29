@@ -20,17 +20,17 @@ import (
 )
 
 // What .scripts/testenv.sh up prints: the kind of server and where it is, an administrator's key for it, the viewer it made, the proxy in front
-// of it, where that proxy asks crosscheckauth, and the containers the two run in.
+// of it, where that proxy asks cross-check-auth, and the containers the two run in.
 var (
-	kind           = os.Getenv("CROSSCHECKAUTH_TEST_KIND")
-	server         = os.Getenv("CROSSCHECKAUTH_TEST_SERVER")
-	adminKey       = os.Getenv("CROSSCHECKAUTH_TEST_TOKEN")
-	viewer         = os.Getenv("CROSSCHECKAUTH_TEST_VIEWER")
-	password       = os.Getenv("CROSSCHECKAUTH_TEST_PASSWORD")
-	proxy          = os.Getenv("CROSSCHECKAUTH_TEST_PROXY")
-	listen         = os.Getenv("CROSSCHECKAUTH_TEST_LISTEN")
-	container      = os.Getenv("CROSSCHECKAUTH_TEST_CONTAINER")
-	proxyContainer = os.Getenv("CROSSCHECKAUTH_TEST_PROXY_CONTAINER")
+	kind           = os.Getenv("CROSS_CHECK_AUTH_TEST_KIND")
+	server         = os.Getenv("CROSS_CHECK_AUTH_TEST_SERVER")
+	adminKey       = os.Getenv("CROSS_CHECK_AUTH_TEST_TOKEN")
+	viewer         = os.Getenv("CROSS_CHECK_AUTH_TEST_VIEWER")
+	password       = os.Getenv("CROSS_CHECK_AUTH_TEST_PASSWORD")
+	proxy          = os.Getenv("CROSS_CHECK_AUTH_TEST_PROXY")
+	listen         = os.Getenv("CROSS_CHECK_AUTH_TEST_LISTEN")
+	container      = os.Getenv("CROSS_CHECK_AUTH_TEST_CONTAINER")
+	proxyContainer = os.Getenv("CROSS_CHECK_AUTH_TEST_PROXY_CONTAINER")
 )
 
 // madeUp is a key shaped like a real one that no server gave out.
@@ -44,10 +44,12 @@ type served struct {
 	param, header, before, after string
 	// signIn is the header an app says who it is in, and scheme how that header starts
 	signIn, scheme string
+	// bypass is a path an app in use asks for with no key, for a kind that lists one
+	bypass string
 }
 
 var kindsServed = map[string]served{
-	"emby":     {api: "/emby", param: "api_key", header: "X-Emby-Token", signIn: "X-Emby-Authorization", scheme: "Emby"},
+	"emby":     {api: "/emby", param: "api_key", header: "X-Emby-Token", signIn: "X-Emby-Authorization", scheme: "Emby", bypass: "/emby/videos/1/hls1/main/0.ts"}, //nolint:gosec // G101: where a key goes, not a key
 	"jellyfin": {param: "ApiKey", header: "Authorization", before: `MediaBrowser Token="`, after: `"`, signIn: "Authorization", scheme: "MediaBrowser"},
 }
 
@@ -57,7 +59,7 @@ func as(t *testing.T) served {
 
 	of, known := kindsServed[kind]
 	if !known {
-		t.Fatalf("CROSSCHECKAUTH_TEST_KIND is %q: the suite knows emby and jellyfin", kind)
+		t.Fatalf("CROSS_CHECK_AUTH_TEST_KIND is %q: the suite knows emby and jellyfin", kind)
 	}
 
 	return of
@@ -78,7 +80,7 @@ func live(t *testing.T) {
 	t.Helper()
 
 	if kind == "" || server == "" || adminKey == "" || proxy == "" || listen == "" {
-		t.Skip("no media server to test against: run make testacc, or set the variables .scripts/testenv.sh up prints")
+		t.Skip("no server to test against: run make testacc, or set the variables .scripts/testenv.sh up prints")
 	}
 }
 
@@ -197,7 +199,7 @@ func request(t *testing.T, base, method, address, body string, headers ...string
 	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 
 	var out strings.Builder
-	out.WriteString(method + " " + address + " HTTP/1.1\r\nHost: " + at.Host + "\r\nConnection: close\r\nUser-Agent: crosscheckauth-acceptance\r\n")
+	out.WriteString(method + " " + address + " HTTP/1.1\r\nHost: " + at.Host + "\r\nConnection: close\r\nUser-Agent: cross-check-auth-acceptance\r\n")
 	for i := 0; i+1 < len(headers); i += 2 {
 		out.WriteString(headers[i] + ": " + headers[i+1] + "\r\n")
 	}
@@ -249,7 +251,7 @@ func redacted(address string) string {
 func identity(t *testing.T, device string) string {
 	t.Helper()
 
-	return as(t).scheme + ` Client="crosscheckauth acceptance", Device="` + device + `", DeviceId="` + device + `", Version="1.0"`
+	return as(t).scheme + ` Client="cross-check-auth acceptance", Device="` + device + `", DeviceId="` + device + `", Version="1.0"`
 }
 
 // signIn signs a user in on a device at base, the proxy or the server itself, and gives back the key the server hands out.

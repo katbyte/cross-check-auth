@@ -1,4 +1,4 @@
-// Package jellyfin is the Jellyfin kind: where a Jellyfin app puts its key, the doors of the server a key is tried on, and the paths Jellyfin
+// Package jellyfin is the Jellyfin plug-in: where a Jellyfin app puts its key, the doors of the server a key is tried on, and the paths Jellyfin
 // treats in a way of its own. All of it was measured against a real server, 12.4, and none of it taken on trust from the documentation.
 package jellyfin
 
@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/katbyte/crosscheckauth/lib/kinds"
+	"github.com/katbyte/cross-check-auth/lib/plugins"
 	"github.com/katbyte/go-kt/httpc"
 )
 
-// Name is the kind as --kind takes it.
+// Name is the plug-in as --kind takes it.
 const Name = "jellyfin"
 
 // The places Jellyfin reads a key from. Authorization, a list of name="value" in which Token is the key, and ApiKey in the address are the two it
@@ -44,26 +44,17 @@ const userDoor = "/Users/Me"
 // it knows.
 const door = "/System/Info"
 
-// Options are what the Jellyfin kind is made with.
-type Options struct {
-	// Server is the Jellyfin server's address.
-	Server *url.URL
-	// Timeout is how long the server has to answer a door; 0 is five seconds.
-	Timeout time.Duration
-	// Log is where each exchange with the server is traced, keys blanked. Nil logs nothing.
-	Log httpc.Logger
-	// Base sends the requests in a test; nil is the usual transport.
-	Base http.RoundTripper
-}
+// Options are what the Jellyfin plug-in is made with: the same as every plug-in.
+type Options = plugins.Options
 
-// Jellyfin is the Jellyfin kind for one server.
+// Jellyfin is the Jellyfin plug-in for one server.
 type Jellyfin struct {
 	server *url.URL
 	client *httpc.Client
-	table  *kinds.Table
+	table  *plugins.Table
 }
 
-// New makes the Jellyfin kind for the server at o.Server. Nothing is sent until the first key is tried.
+// New makes the Jellyfin plug-in for the server at o.Server. Nothing is sent until the first key is tried.
 func New(o Options) *Jellyfin {
 	timeout := o.Timeout
 	if timeout <= 0 {
@@ -75,20 +66,20 @@ func New(o Options) *Jellyfin {
 	client.Timeout = timeout
 	client.CheckRedirect = httpc.RefuseRedirects("the server's address should be the Jellyfin server itself, not something that sends requests on elsewhere")
 
-	return &Jellyfin{server: o.Server, client: client, table: kinds.NewTable(paths...)}
+	return &Jellyfin{server: o.Server, client: client, table: plugins.NewTable(paths...)}
 }
 
 func (*Jellyfin) Name() string { return Name }
 
 // Keys finds every key a request carries, in each place Jellyfin reads one from, the older places included. They are all kept: when a request
 // carries two, or one in a place the server's settings have it ignore, Jellyfin decides what counts, so the doors are sent each in its place.
-func (*Jellyfin) Keys(r *kinds.Request) kinds.Keys {
-	keys := kinds.Keys{Header: http.Header{}}
+func (*Jellyfin) Keys(r *plugins.Request) plugins.Keys {
+	keys := plugins.Keys{Header: http.Header{}}
 
 	add := func(place, key string) {
 		keys.Found = append(keys.Found, place)
 		// a % left in a key would be read as something else the second time round
-		if !kinds.WellFormed(key) || strings.Contains(key, "%") {
+		if !plugins.WellFormed(key) || strings.Contains(key, "%") {
 			keys.Malformed = true
 		}
 	}
@@ -120,7 +111,7 @@ func (*Jellyfin) Keys(r *kinds.Request) kinds.Keys {
 	for _, p := range r.Params() {
 		if name := strings.ToLower(p.Name); (name == paramKey || name == paramOldKey) && p.Value != "" {
 			add("address "+name, p.Value)
-			keys.Params = append(keys.Params, kinds.Param{Name: name, Value: p.Value})
+			keys.Params = append(keys.Params, plugins.Param{Name: name, Value: p.Value})
 		}
 	}
 
@@ -162,55 +153,55 @@ func signIn(value string) (under, token string) {
 }
 
 // MadeUp is a key Jellyfin never gave out, in the header Jellyfin reads first.
-func (*Jellyfin) MadeUp() kinds.Keys {
-	return kinds.Keys{Found: []string{"header " + headerSignIn}, Header: http.Header{headerSignIn: {scheme + ` Token="` + rand.Text() + `"`}}}
+func (*Jellyfin) MadeUp() plugins.Keys {
+	return plugins.Keys{Found: []string{"header " + headerSignIn}, Header: http.Header{headerSignIn: {scheme + ` Token="` + rand.Text() + `"`}}}
 }
 
 // Ask tries keys on the user's door, which names whose they are, and a key that door has no answer for on the door that takes any key. A 200 is a
 // key Jellyfin knows and a 401 or 403 one it does not. Anything else from the second door, a web page where its answer should be included, is a
 // server that could not be asked.
-func (j *Jellyfin) Ask(ctx context.Context, keys kinds.Keys) (kinds.Answer, error) {
+func (j *Jellyfin) Ask(ctx context.Context, keys plugins.Keys) (plugins.Answer, error) {
 	status, body, err := j.get(ctx, userDoor, keys)
 	if err != nil {
-		return kinds.Answer{}, err
+		return plugins.Answer{}, err
 	}
 
 	switch status {
 	case http.StatusOK:
 		var user struct{ Name string }
 		if err := json.Unmarshal(body, &user); err != nil {
-			return kinds.Answer{}, fmt.Errorf("the Jellyfin server's answer was not a user, so it may not be a Jellyfin server at that address: %w", err)
+			return plugins.Answer{}, fmt.Errorf("the Jellyfin server's answer was not a user, so it may not be a Jellyfin server at that address: %w", err)
 		}
 
-		return kinds.Answer{Accepted: true, User: user.Name}, nil
+		return plugins.Answer{Accepted: true, User: user.Name}, nil
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return kinds.Answer{}, nil
+		return plugins.Answer{}, nil
 	}
 
 	// an API key is nobody's, and the user's door answers it that the request is a bad one
 	status, body, err = j.get(ctx, door, keys)
 	if err != nil {
-		return kinds.Answer{}, err
+		return plugins.Answer{}, err
 	}
 
 	switch status {
 	case http.StatusOK:
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return kinds.Answer{}, nil
+		return plugins.Answer{}, nil
 	default:
-		return kinds.Answer{}, fmt.Errorf("the Jellyfin server answered %d %s where it accepts or refuses a key", status, http.StatusText(status))
+		return plugins.Answer{}, fmt.Errorf("the Jellyfin server answered %d %s where it accepts or refuses a key", status, http.StatusText(status))
 	}
 
 	var info map[string]any
 	if err := json.Unmarshal(body, &info); err != nil {
-		return kinds.Answer{}, fmt.Errorf("the Jellyfin server's answer was not what it says of itself, so it may not be a Jellyfin server at that address: %w", err)
+		return plugins.Answer{}, fmt.Errorf("the Jellyfin server's answer was not what it says of itself, so it may not be a Jellyfin server at that address: %w", err)
 	}
 
-	return kinds.Answer{Accepted: true}, nil
+	return plugins.Answer{Accepted: true}, nil
 }
 
 // get asks the server for a path with a request's keys on it, and gives back the status and the whole of the answer.
-func (j *Jellyfin) get(ctx context.Context, path string, keys kinds.Keys) (status int, body []byte, err error) {
+func (j *Jellyfin) get(ctx context.Context, path string, keys plugins.Keys) (status int, body []byte, err error) {
 	at := j.server.JoinPath(path) //nolint:gosec // G125: the path is userDoor or door, never anything a request said
 
 	query := url.Values{}
@@ -236,9 +227,9 @@ func (j *Jellyfin) get(ctx context.Context, path string, keys kinds.Keys) (statu
 
 // Path is the listed path a request is for. Jellyfin reads a path in any case, and under the base path it is set up with or without it, so that
 // is taken off first; any other way of writing a path is left unlisted.
-func (j *Jellyfin) Path(r *kinds.Request) (kinds.Path, bool) {
-	if !kinds.Plain(r.Path) {
-		return kinds.Path{}, false
+func (j *Jellyfin) Path(r *plugins.Request) (plugins.Path, bool) {
+	if !plugins.Plain(r.Path) {
+		return plugins.Path{}, false
 	}
 
 	path := strings.ToLower(r.Path)
@@ -256,4 +247,4 @@ func (j *Jellyfin) Path(r *kinds.Request) (kinds.Path, bool) {
 	return j.table.Match(r.Method, path)
 }
 
-func (j *Jellyfin) Paths() []kinds.Path { return j.table.Paths() }
+func (j *Jellyfin) Paths() []plugins.Path { return j.table.Paths() }

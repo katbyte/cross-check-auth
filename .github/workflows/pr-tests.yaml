@@ -27,5 +27,5 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: ./.go-version
-      # every test runs against a media server the test makes up: no real one is needed
+      # every test runs against a server the test makes up: no real one is needed
       - run: make test

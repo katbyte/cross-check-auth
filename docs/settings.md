@@ -1,12 +1,12 @@
 # Settings
 
-Every setting is a flag, an environment variable `CROSSCHECKAUTH_` and the flag's name, or a line in a settings file. The [README](../README.md#settings) lists them all. A flag beats the environment, and the environment the file.
+Every setting is a flag, an environment variable `CROSS_CHECK_AUTH_` and the flag's name, or a line in a settings file. The [README](../README.md#settings) lists them all. A flag beats the environment, and the environment the file.
 
 ## The server's address
 
-`--server` is the media server's own address, such as `http://emby:8096`. It is not the address viewers use: that one leads back through the proxy, which would ask crosscheckauth about its own question.
+`--server` is the server's own address, such as `http://emby:8096`. It is not the public address: that one leads back through the proxy, which would ask cross-check-auth about its own question.
 
-Each viewer's key is sent there, so plain http is refused unless the server is on this machine. For a server on a private network, say so:
+Each user's key is sent there, so plain http is refused unless the server is on this machine. For a server on a private network, say so:
 
 - **`--allow-http-for emby:8096`** allows plain http to that address alone.
 - **`--allow-http`** allows it anywhere.
@@ -20,6 +20,7 @@ Nearly every request is answered from memory, by a hash of the key. The key itse
 - **`--remember`** is how long an accepted key passes without the server being asked again. It is also how long a key keeps working after it is taken away.
 - **`--remember-refused`** is the same for a refused key. Keep it short: a key refused while the server was mid-restart is refused that long.
 - **`--remember-name`** is how long an address keeps the name of whoever last signed in from it.
+- **`--bypass-for`** is how long after a request with a key an address may ask a few listed paths without one. An app's player fetches each piece of a stream bare, so those would otherwise be refused. Only a request with a key starts the time again. `0` turns it off.
 
 ## A server that cannot be asked
 
@@ -33,7 +34,7 @@ An address that sends `--tries` refused keys in a minute has its next unknown ke
 
 ## The settings file
 
-The program reads `~/.crosscheckauth`, or the file `--config` names. Keys are the flag names in capitals, with an underscore between words:
+The program reads `~/.cross-check-auth`, or the file `--config` names. Keys are the flag names in capitals, with an underscore between words:
 
 ```env
 KIND=emby

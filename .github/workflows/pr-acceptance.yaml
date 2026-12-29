@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 jobs:
-  # the one place the program is held to what a real media server does with a key, not to what a test says it does. One job per kind of
+  # the one place the program is held to what a real server does with a key, not to what a test says it does. One job per kind of
   # server, so a failure names which answered otherwise
   acceptance:
     name: acceptance (against a real ${{ matrix.kind }})
@@ -54,5 +54,5 @@ jobs:
       - name: Tear down
         if: always()
         env:
-          CROSSCHECKAUTH_TEST_KIND: ${{ matrix.kind }}
+          CROSS_CHECK_AUTH_TEST_KIND: ${{ matrix.kind }}
         run: .scripts/testenv.sh down || true

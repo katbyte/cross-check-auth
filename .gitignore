@@ -2,13 +2,13 @@
 .DS_Store
 .idea/
 dist/
-/crosscheckauth
+/cross-check-auth
 .tools/bin/
 .tools/venv/
 .tools/npm/
 __pycache__/
 .env
-.crosscheckauth
+.cross-check-auth
 .coverage/
 .capture/
 go.work

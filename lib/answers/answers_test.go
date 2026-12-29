@@ -11,8 +11,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/katbyte/crosscheckauth/lib/answers"
-	"github.com/katbyte/crosscheckauth/lib/kinds"
+	"github.com/katbyte/cross-check-auth/lib/answers"
+	"github.com/katbyte/cross-check-auth/lib/plugins"
 )
 
 // server is a made-up server: it accepts the keys it is given, counts how often it is asked, and can be taken down.
@@ -23,18 +23,18 @@ type server struct {
 	asked int
 }
 
-func (s *server) ask(_ context.Context, keys kinds.Keys) (kinds.Answer, error) {
+func (s *server) ask(_ context.Context, keys plugins.Keys) (plugins.Answer, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	s.asked++
 	if s.down != nil {
-		return kinds.Answer{}, s.down
+		return plugins.Answer{}, s.down
 	}
 
 	user, accepted := s.users[keys.Header.Get("Key")]
 
-	return kinds.Answer{Accepted: accepted, User: user}, nil
+	return plugins.Answer{Accepted: accepted, User: user}, nil
 }
 
 func (s *server) count() int {
@@ -59,8 +59,8 @@ func (s *server) revoke(key string) {
 }
 
 // key is a request's keys holding one key.
-func key(k string) kinds.Keys {
-	return kinds.Keys{Found: []string{"header Key"}, Header: http.Header{"Key": {k}}}
+func key(k string) plugins.Keys {
+	return plugins.Keys{Found: []string{"header Key"}, Header: http.Header{"Key": {k}}}
 }
 
 // clock is a clock a test moves by hand.
@@ -261,11 +261,11 @@ func TestRequestsTogetherShareOneQuestion(t *testing.T) {
 		var asked atomic.Int32
 		release := make(chan struct{})
 
-		b := answers.New(answers.Options{Ask: func(context.Context, kinds.Keys) (kinds.Answer, error) {
+		b := answers.New(answers.Options{Ask: func(context.Context, plugins.Keys) (plugins.Answer, error) {
 			asked.Add(1)
 			<-release
 
-			return kinds.Answer{Accepted: true, User: "alice"}, nil
+			return plugins.Answer{Accepted: true, User: "alice"}, nil
 		}})
 
 		said := make([]answers.Said, 25)
@@ -299,11 +299,11 @@ func TestARequestThatLeavesDoesNotLoseTheAnswer(t *testing.T) {
 		release := make(chan struct{})
 		var asked atomic.Int32
 
-		b := answers.New(answers.Options{Ask: func(ctx context.Context, _ kinds.Keys) (kinds.Answer, error) {
+		b := answers.New(answers.Options{Ask: func(ctx context.Context, _ plugins.Keys) (plugins.Answer, error) {
 			asked.Add(1)
 			<-release
 
-			return kinds.Answer{Accepted: ctx.Err() == nil, User: "alice"}, nil
+			return plugins.Answer{Accepted: ctx.Err() == nil, User: "alice"}, nil
 		}})
 
 		// the one that asks leaves too, and the question must still be put with a context that has not ended

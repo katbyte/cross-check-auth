@@ -1,4 +1,4 @@
-module github.com/katbyte/crosscheckauth
+module github.com/katbyte/cross-check-auth
 
 go 1.27.0
 

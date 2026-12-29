@@ -1,6 +1,6 @@
 # Contributing
 
-Run `make check-all` before sending a change. It builds the code, runs the tests and runs the lints. [docs/development.md](docs/development.md) says how the code and its tests are laid out.
+Run `make check-all` before sending a change. It builds the code, runs the tests and runs the lints. `make testacc` runs the live tests against a real Emby and Jellyfin in Docker, each behind Traefik.
 
 ## Releases
 

@@ -3,7 +3,7 @@ package emby
 import (
 	"net/http"
 
-	"github.com/katbyte/crosscheckauth/lib/kinds"
+	"github.com/katbyte/cross-check-auth/lib/plugins"
 )
 
 // read is the methods of a request that only fetches.
@@ -16,15 +16,21 @@ const (
 	whyBefore    = "An app asks this before sign-in, to find the server and draw its sign-in screen."
 	whySignIn    = "Signing in, and asking for a forgotten password: the caller has no key yet."
 	whyPreflight = "A browser asks this before a request from another site's page, and never puts a key on it."
+	whyPlayer    = "An app's player asks for each piece of the stream it is playing with no key."
+	whyPictures  = "An app asks for a picture with no key."
 )
 
-// paths is every path of Emby's the gate treats in a way of its own. Those not open are the ones Emby answers without checking the key, which a
-// proxy that sends only some paths past the gate must include. The open ones matter once every request goes past it.
-var paths = []kinds.Path{
+// paths is every path of Emby's the gate treats in a way of its own. Those neither open nor a bypass are the ones Emby answers without checking
+// the key, which a proxy that sends only some paths past the gate must include. The rest matter once every request goes past it. A bypass is
+// listed only once a real app has been seen to ask for it with no key.
+var paths = []plugins.Path{
 	{Methods: read, Template: "/Videos/{Id}/{MediaSourceId}/Subtitles/{Index}/Stream.{Format}", Why: whySubtitles},
 	{Methods: read, Template: "/Videos/{Id}/{MediaSourceId}/Subtitles/{Index}/{StartPositionTicks}/Stream.{Format}", Why: whySubtitles},
 	{Methods: read, Template: "/Items/{Id}/{MediaSourceId}/Subtitles/{Index}/Stream.{Format}", Why: whySubtitles},
 	{Methods: read, Template: "/Items/{Id}/{MediaSourceId}/Subtitles/{Index}/{StartPositionTicks}/Stream.{Format}", Why: whySubtitles},
+
+	{Methods: read, Template: "/Videos/{Id}/hls1/{PlaylistId}/{SegmentId}.{SegmentContainer}", Bypass: true, Why: whyPlayer},
+	{Methods: read, Template: "/Items/{Id}/Images/{Type}", Bypass: true, Why: whyPictures},
 
 	{Methods: read, Template: "/", Open: true, Why: whyWebApp},
 	{Methods: read, Template: "/web/*", Open: true, Why: whyWebApp},

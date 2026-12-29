@@ -1,4 +1,4 @@
-package kinds
+package plugins
 
 import (
 	"fmt"
@@ -17,6 +17,9 @@ type Path struct {
 	// Open is a path that carries no key by its nature, such as the sign-in call, and is passed without one. A path that is not open is one the
 	// server answers without checking the key: the reason to put the gate in front of it.
 	Open bool
+	// Bypass is a path an app asks for with no key while it is in use, such as each piece of a stream it is playing. It is passed without one
+	// only from an address a key was accepted from a little while before. From anywhere else it needs a key like any other path.
+	Bypass bool
 	// Why says so in a sentence.
 	Why string
 }
@@ -36,7 +39,10 @@ func NewTable(paths ...Path) *Table {
 	for _, p := range paths {
 		template, below := strings.CutSuffix(p.Template, "/*")
 		if !strings.HasPrefix(template, "/") && template != "" {
-			panic(fmt.Sprintf("kinds: the path %q does not start with a /", p.Template))
+			panic(fmt.Sprintf("plugins: the path %q does not start with a /", p.Template))
+		}
+		if p.Open && p.Bypass {
+			panic(fmt.Sprintf("plugins: the path %q is both open and a bypass", p.Template))
 		}
 
 		var pattern strings.Builder
