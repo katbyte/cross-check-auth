@@ -24,12 +24,18 @@ RUN CGO_ENABLED=0 go build -trimpath -mod=vendor \
 
 FROM ${REGISTRY}/alpine:${ALPINE_VERSION}
 RUN apk add --no-cache ca-certificates tzdata \
-    && adduser -D -H -u 65532 crosscheck
+    && adduser -D -H -u 65532 crosscheck \
+    && mkdir -p /var/lib/cross-check-auth \
+    && chown crosscheck:crosscheck /var/lib/cross-check-auth \
+    && chmod 0700 /var/lib/cross-check-auth
 COPY --from=build /cross-check-auth /usr/local/bin/cross-check-auth
 USER crosscheck
 # set CROSS_CHECK_AUTH_KIND and CROSS_CHECK_AUTH_SERVER at runtime.
 # the healthcheck assumes the default port.
 ENV CROSS_CHECK_AUTH_LISTEN=:8099
+# who is signed in at each address, kept across restarts: addresses and names, never keys
+ENV CROSS_CHECK_AUTH_STATE=/var/lib/cross-check-auth/state.json
+VOLUME /var/lib/cross-check-auth
 EXPOSE 8099
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
   CMD wget -q --spider http://127.0.0.1:8099/healthz || exit 1

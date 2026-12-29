@@ -299,7 +299,8 @@ func TestAnAppInUseIsPassedWithoutItsKey(t *testing.T) {
 	if as(t).bypass == "" {
 		t.Skip("this kind of server lists no such path")
 	}
-	gate(t)
+	// no grace after starting, which would pass the stranger too
+	gate(t, "--bypass-grace", "0")
 
 	// addresses no other test asks for, so the lines found are this test's
 	stranger, known := as(t).bypass+"?asked=stranger", as(t).bypass+"?asked=known"

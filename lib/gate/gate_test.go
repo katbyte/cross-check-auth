@@ -2,10 +2,13 @@ package gate_test
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,6 +63,7 @@ func (c *clock) pass(d time.Duration) {
 // stood is a gate in front of a stand-in Emby, with what it logs.
 type stood struct {
 	t         *testing.T
+	made      *gate.Gate
 	gate      http.Handler
 	emby      *embytest.Server
 	clock     *clock
@@ -91,20 +95,36 @@ func (s *safe) String() string {
 func stand(t *testing.T, o gate.Options) *stood {
 	t.Helper()
 
-	s := &stood{t: t, emby: embytest.New(t), clock: &clock{now: time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)}, decisions: &safe{}, log: &safe{}}
+	return (&stood{t: t, emby: embytest.New(t), clock: &clock{now: time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)}}).again(o)
+}
+
+// again is the gate started afresh with these options: the same Emby and the same clock, and nothing in memory but what it reads back.
+func (s *stood) again(o gate.Options) *stood {
+	s.t.Helper()
+
+	fresh := &stood{t: s.t, emby: s.emby, clock: s.clock, decisions: &safe{}, log: &safe{}}
 
 	server, err := url.Parse(s.emby.URL)
 	if err != nil {
-		t.Fatal(err)
+		s.t.Fatal(err)
 	}
 
-	decisions := clog.NewWithOutput(s.decisions)
+	decisions := clog.NewWithOutput(fresh.decisions)
 	decisions.SetLevel(logrus.InfoLevel)
 
-	o.Kind, o.Decisions, o.Log, o.Now = emby.New(emby.Options{Server: server}), decisions, clog.NewWithOutput(s.log), s.clock.Now
-	s.gate = gate.New(o).Handler()
+	o.Kind, o.Decisions, o.Log, o.Now = emby.New(emby.Options{Server: server}), decisions, clog.NewWithOutput(fresh.log), s.clock.Now
+	fresh.made = gate.New(o)
+	fresh.gate = fresh.made.Handler()
 
-	return s
+	return fresh
+}
+
+// stop is the gate told to stop, which is when it writes its state file.
+func (s *stood) stop() {
+	ctx, cancel := context.WithCancel(s.t.Context())
+	cancel()
+
+	s.made.Keep(ctx)
 }
 
 // answer is what the gate answered a proxy.
@@ -445,6 +465,89 @@ func TestAnAppInUseIsPassedWithoutItsKey(t *testing.T) {
 	bob := never.emby.Viewer("bob", "bobs-tv")
 	want(t, "bob", never.ask(home, "GET", items+"?api_key="+bob), http.StatusOK, "bob", gate.FromKey)
 	want(t, "with no bypass set", never.ask(home, "GET", segment), http.StatusUnauthorized, "", gate.FromMemory)
+}
+
+// A gate that has just started with nobody remembered passes the bypass paths without a key from anyone for a while, so an app already
+// mid-stream is not cut off. Nothing else is passed, and the grace ends.
+func TestJustStartedTheBypassPathsNeedNoKey(t *testing.T) {
+	t.Parallel()
+
+	s := stand(t, gate.Options{Bypass: 10 * time.Minute, Grace: 10 * time.Minute})
+
+	want(t, "a piece of the stream, just after starting", s.ask(stranger, "GET", segment), http.StatusOK, "", "")
+	for _, part := range []string{"msg=bypassed", `why="just started"`, "listed=bypass", "key=nowhere"} {
+		if !strings.Contains(s.last(), part) {
+			t.Errorf("the log of a pass in the grace lacks %s: %s", part, s.last())
+		}
+	}
+
+	want(t, "an ordinary path", s.ask(stranger, "GET", items), http.StatusUnauthorized, "", "")
+	want(t, "the piece with a made-up key", s.ask(stranger, "GET", segment+"?api_key="+junk), http.StatusUnauthorized, "", "")
+
+	s.clock.pass(11 * time.Minute)
+	want(t, "eleven minutes on", s.ask(stranger, "GET", segment), http.StatusUnauthorized, "", "")
+
+	want(t, "with no grace", stand(t, gate.Options{Bypass: 10 * time.Minute}).ask(stranger, "GET", segment), http.StatusUnauthorized, "", "")
+	want(t, "with no bypass", stand(t, gate.Options{Grace: 10 * time.Minute}).ask(stranger, "GET", segment), http.StatusUnauthorized, "", "")
+}
+
+// With a state file a restart does not forget who is signed in where, so there is no grace: the known address is still passed and a stranger
+// still is not. What is remembered ages out as it would have, the file holds no key, and only its owner can read it.
+func TestAStateFileKeepsWhoIsSignedInAcrossARestart(t *testing.T) {
+	t.Parallel()
+
+	file := filepath.Join(t.TempDir(), "state.json")
+	o := gate.Options{Bypass: 10 * time.Minute, Grace: 10 * time.Minute, State: file}
+
+	// a first start has nothing to read, so it has its grace
+	first := stand(t, o)
+	want(t, "a stranger, on a first start", first.ask(stranger, "GET", segment), http.StatusOK, "", "")
+
+	alice := first.emby.Viewer("alice", "alices-tv")
+	want(t, "alice", first.ask(home, "POST", "/emby/Sessions/Playing/Progress", "X-Emby-Token", alice), http.StatusOK, "alice", gate.FromKey)
+	first.stop()
+
+	raw, err := os.ReadFile(file) //nolint:gosec // G304: the file this test had the gate write
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), home) || !strings.Contains(string(raw), "alice") || strings.Contains(string(raw), alice) {
+		t.Errorf("the state file should name alice at her address and hold no key: %s", raw)
+	}
+	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the state file is %v (%v), want it readable by its owner alone", info.Mode().Perm(), err)
+	}
+
+	first.clock.pass(3 * time.Minute)
+	second := first.again(o)
+	want(t, "alice's address, after a restart", second.ask(home, "GET", segment), http.StatusOK, "alice", gate.FromMemory)
+	if !strings.Contains(second.last(), `why="user ip"`) {
+		t.Errorf("the pass after a restart is not put down to her address: %s", second.last())
+	}
+	want(t, "a stranger, after a restart", second.ask(stranger, "GET", segment), http.StatusUnauthorized, "", "")
+
+	// ten minutes after her key, not after the restart
+	first.clock.pass(8 * time.Minute)
+	want(t, "alice's address, eleven minutes after her key", second.ask(home, "GET", segment), http.StatusUnauthorized, "", gate.FromMemory)
+
+	// a file that cannot be read is a warning and a start with nothing remembered
+	if err := os.WriteFile(file, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	third := first.again(o)
+	want(t, "a stranger, after a file that cannot be read", third.ask(stranger, "GET", segment), http.StatusOK, "", "")
+	if !strings.Contains(third.log.String(), "could not be read") {
+		t.Errorf("nothing was said of the state file that could not be read: %s", third.log.String())
+	}
+
+	// and one that cannot be written is said once, and stops nothing
+	nowhere := first.again(gate.Options{Bypass: 10 * time.Minute, State: filepath.Join(t.TempDir(), "no", "such", "folder", "state.json")})
+	want(t, "alice, with nowhere to write", nowhere.ask(home, "GET", items+"?api_key="+alice), http.StatusOK, "alice", gate.FromKey)
+	nowhere.stop()
+	nowhere.stop()
+	if got := strings.Count(nowhere.log.String(), "could not be written"); got != 1 {
+		t.Errorf("a state file that cannot be written was warned of %d times, want once: %s", got, nowhere.log.String())
+	}
 }
 
 // Whatever a viewer sends under the gate's own header names does not survive a pass: both headers are on every pass, empty when nobody is

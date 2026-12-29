@@ -75,7 +75,20 @@ is also an environment variable, CROSS_CHECK_AUTH_SERVER for --server.`,
 				clog.Log.Warn("a request is passed when the server cannot be asked about its key: --pass-when-unreachable")
 			}
 
-			return httpd.Serve(ctx, ln, gate.New(options).Handler())
+			asked := gate.New(options)
+
+			// who is signed in where is written to --state now and then, and a last time on the way out
+			kept := make(chan struct{})
+			go func() {
+				defer close(kept)
+				asked.Keep(ctx)
+			}()
+
+			err = httpd.Serve(ctx, ln, asked.Handler())
+			stop()
+			<-kept
+
+			return err
 		},
 	}
 }

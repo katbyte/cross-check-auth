@@ -98,6 +98,8 @@ Each setting is a flag, an environment variable or a line in `~/.cross-check-aut
 | `--remember-refused` | `CROSS_CHECK_AUTH_REMEMBER_REFUSED` | `30s` | the same for a refused key |
 | `--remember-name` | `CROSS_CHECK_AUTH_REMEMBER_NAME` | `1h` | how long an address keeps the name last signed in from it |
 | `--bypass-for` | `CROSS_CHECK_AUTH_BYPASS_FOR` | `10m` | how long after a request with a key an address may ask the few paths an app asks for bare; `0` for never |
+| `--bypass-grace` | `CROSS_CHECK_AUTH_BYPASS_GRACE` | `10m` | how long after starting with nobody remembered those paths pass from any address; `0` for never |
+| `--state` | `CROSS_CHECK_AUTH_STATE` | | a file that keeps who is signed in where across restarts; the image sets one |
 | `--tries` | `CROSS_CHECK_AUTH_TRIES` | `10` | refused keys an address may send in a minute |
 | `--timeout` | `CROSS_CHECK_AUTH_TIMEOUT` | `5s` | how long the server has to answer |
 | `--pass-when-unreachable` | `CROSS_CHECK_AUTH_PASS_WHEN_UNREACHABLE` | off | pass, not refuse, when the server cannot be asked |

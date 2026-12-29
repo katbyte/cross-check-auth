@@ -47,6 +47,8 @@ type FlagData struct {
 	RememberRefused     time.Duration
 	RememberName        time.Duration
 	BypassFor           time.Duration
+	BypassGrace         time.Duration
+	State               string
 	Timeout             time.Duration
 	Tries               int
 	TrustedProxies      []string
@@ -69,6 +71,8 @@ func configureFlags(root *cobra.Command, from settings.From) (f *FlagData, load 
 	pflags.DurationVar(&f.Remember, "remember", answers.DefaultRemember, "how long an accepted key is passed without asking the server again, so how long a key taken away keeps working")
 	pflags.DurationVar(&f.RememberRefused, "remember-refused", answers.DefaultRememberRefused, "how long a refused key is refused without asking the server again")
 	pflags.DurationVar(&f.BypassFor, "bypass-for", gate.DefaultBypass, "how long after a request with a key an address may ask the few paths an app in use asks for with no key; 0 for never")
+	pflags.DurationVar(&f.BypassGrace, "bypass-grace", gate.DefaultGrace, "how long after starting those paths pass with no key from any address, while it learns again who is signed in; skipped when --state was read back; 0 for never")
+	pflags.StringVar(&f.State, "state", "", "a file that keeps who is signed in at each address across restarts: addresses and names, never keys")
 	pflags.DurationVar(&f.RememberName, "remember-name", gate.DefaultRememberName, "how long an address keeps the name of whoever last signed in from it, for naming a request that carries no key")
 	pflags.DurationVar(&f.Timeout, "timeout", defaultTimeout, "how long the server has to answer about a key before it counts as unreachable")
 	pflags.IntVar(&f.Tries, "tries", answers.DefaultTries, "how many refused keys one address may send in a minute before its next unknown key is refused without asking the server; -1 for no limit")
@@ -179,6 +183,9 @@ func (f *FlagData) options() (gate.Options, error) {
 	if f.BypassFor < 0 {
 		short = append(short, fmt.Sprintf("--bypass-for (%s) is a length of time, or 0 for never, not %s", envName("bypass-for"), f.BypassFor))
 	}
+	if f.BypassGrace < 0 {
+		short = append(short, fmt.Sprintf("--bypass-grace (%s) is a length of time, or 0 for never, not %s", envName("bypass-grace"), f.BypassGrace))
+	}
 	if f.Tries == 0 {
 		short = append(short, fmt.Sprintf("--tries (%s) is how many refused keys an address may send in a minute: 1 or more, or -1 for no limit", envName("tries")))
 	}
@@ -186,5 +193,5 @@ func (f *FlagData) options() (gate.Options, error) {
 		return gate.Options{}, errors.New(strings.Join(short, "; "))
 	}
 
-	return gate.Options{Kind: kind, Watch: f.Watch, PassUnreachable: f.PassWhenUnreachable, Remember: f.Remember, RememberRefused: f.RememberRefused, RememberName: f.RememberName, Bypass: f.BypassFor, Tries: f.Tries, Trusted: trusted, Log: clog.Log}, nil
+	return gate.Options{Kind: kind, Watch: f.Watch, PassUnreachable: f.PassWhenUnreachable, Remember: f.Remember, RememberRefused: f.RememberRefused, RememberName: f.RememberName, Bypass: f.BypassFor, Grace: f.BypassGrace, State: f.State, Tries: f.Tries, Trusted: trusted, Log: clog.Log}, nil
 }

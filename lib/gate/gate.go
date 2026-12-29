@@ -37,10 +37,14 @@ const DefaultRememberName = time.Hour
 // DefaultBypass is how long after a key was accepted from an address that address may ask a bypass path without one.
 const DefaultBypass = 10 * time.Minute
 
+// DefaultGrace is how long after starting with nothing remembered a bypass path is passed without a key from any address.
+const DefaultGrace = 10 * time.Minute
+
 // Why a request was passed or refused, as the log and a refusal's body say it.
 const (
 	whyOpen        = "open path"
 	whyUserIP      = "user ip"
+	whyStarted     = "just started"
 	whyAccepted    = "key accepted"
 	whyNoKey       = "no key"
 	whyRefused     = "key refused"
@@ -66,6 +70,12 @@ type Options struct {
 	RememberName time.Duration
 	// Bypass is how long after a key was accepted from an address that address may ask a bypass path without one: see plugins.Path. 0 is never.
 	Bypass time.Duration
+	// Grace is how long after starting a bypass path is passed without a key from any address, while the gate learns again who is signed in
+	// where: an app mid-stream would otherwise lose pieces until its next request with a key. It is skipped when State was read back. 0 is
+	// never.
+	Grace time.Duration
+	// State is a file that keeps who is signed in at each address across restarts: addresses and names, never keys. "" keeps nothing.
+	State string
 	// Trusted are the proxies between the viewer and the gate whose word on where a request came from is taken.
 	Trusted []netip.Prefix
 	// Decisions is where each decision is written, one line each. It never sees a key.
@@ -81,8 +91,15 @@ type Gate struct {
 	o    Options
 	book *answers.Book
 
+	// started is when the gate was made, and restored whether it read anyone back from the state file
+	started  time.Time
+	restored bool
+
 	mu    sync.Mutex
 	names map[string]named
+	// unsaved is whether names changed since the state file was written, and unwritable whether writing it has failed
+	unsaved    bool
+	unwritable bool
 	// unsaid is whether the warning about a proxy that names no address has been given
 	unsaid bool
 
@@ -122,7 +139,10 @@ func New(o Options) *Gate {
 
 	book := answers.New(answers.Options{Ask: o.Kind.Ask, Remember: o.Remember, RememberRefused: o.RememberRefused, Tries: o.Tries, Now: o.Now})
 
-	return &Gate{o: o, book: book, names: map[string]named{}}
+	g := &Gate{o: o, book: book, names: map[string]named{}, started: o.Now()}
+	g.restore()
+
+	return g
 }
 
 // Handler is the gate with a health check beside it at /healthz. Every other path is the proxy's question, whatever path the proxy asks it on.
@@ -209,6 +229,13 @@ func (g *Gate) decide(ctx context.Context, req *plugins.Request, client string) 
 			if user := g.lately(client); user != "" && keys.None() {
 				d.pass, d.bypassed, d.why = true, true, whyUserIP
 				d.user, d.from = user, FromMemory
+
+				return d
+			}
+
+			// just started with nobody remembered: an app already mid-stream has had no chance to show its key yet
+			if keys.None() && g.starting() {
+				d.pass, d.bypassed, d.why = true, true, whyStarted
 
 				return d
 			}
@@ -334,6 +361,7 @@ func (g *Gate) name(d *decision, client, user string) {
 	}
 
 	g.names[client] = named{user: user, at: now, until: now.Add(g.o.RememberName)}
+	g.unsaved = true
 }
 
 // mostNames is the most addresses a name is kept for.
@@ -368,6 +396,11 @@ func (g *Gate) lately(client string) string {
 	}
 
 	return n.user
+}
+
+// starting is whether the gate is in its grace after starting with nothing remembered.
+func (g *Gate) starting() bool {
+	return g.o.Bypass > 0 && g.o.Grace > 0 && !g.restored && g.o.Now().Before(g.started.Add(g.o.Grace))
 }
 
 // warnUnsaid says, once, that the proxy is not telling the gate which request it asks about.

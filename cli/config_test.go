@@ -72,7 +72,7 @@ func TestDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if f.Listen != ":8099" || f.Remember != 5*time.Minute || f.RememberRefused != 30*time.Second || f.RememberName != time.Hour || f.BypassFor != 10*time.Minute || f.Timeout != 5*time.Second || f.Tries != 10 {
+	if f.Listen != ":8099" || f.Remember != 5*time.Minute || f.RememberRefused != 30*time.Second || f.RememberName != time.Hour || f.BypassFor != 10*time.Minute || f.BypassGrace != 10*time.Minute || f.State != "" || f.Timeout != 5*time.Second || f.Tries != 10 {
 		t.Errorf("defaults = %s, remembering %s, %s and %s, bypassing for %s, waiting %s, %d tries; want :8099, 5m, 30s, 1h, 10m, 5s and 10", f.Listen, f.Remember, f.RememberRefused, f.RememberName, f.BypassFor, f.Timeout, f.Tries)
 	}
 
@@ -86,8 +86,8 @@ func TestDefaults(t *testing.T) {
 func TestEverySettingIsReadFromAFlagTheEnvironmentAndTheHomeFile(t *testing.T) {
 	t.Parallel()
 
-	given := map[string]string{"kind": "emby", "server": "http://emby:8096", "listen": "127.0.0.1:9000", "watch": "true", "pass-when-unreachable": "true", "remember": "10m", "remember-refused": "1m", "remember-name": "2h", "bypass-for": "3m", "timeout": "3s", "tries": "25", "trusted-proxies": "10.0.0.0/8,192.0.2.7", "allow-http": "true", "allow-http-for": "emby:8096"}
-	want := FlagData{Kind: "emby", Server: "http://emby:8096", Listen: "127.0.0.1:9000", Watch: true, PassWhenUnreachable: true, Remember: 10 * time.Minute, RememberRefused: time.Minute, RememberName: 2 * time.Hour, BypassFor: 3 * time.Minute, Timeout: 3 * time.Second, Tries: 25, TrustedProxies: []string{"10.0.0.0/8", "192.0.2.7"}, Plain: settings.PlainHTTP{Server: "the server", Secret: "each user's key", Allow: true, For: []string{"emby:8096"}}} //nolint:gosec // G101: words for the help, not a credential
+	given := map[string]string{"kind": "emby", "server": "http://emby:8096", "listen": "127.0.0.1:9000", "watch": "true", "pass-when-unreachable": "true", "remember": "10m", "remember-refused": "1m", "remember-name": "2h", "bypass-for": "3m", "bypass-grace": "1m", "state": "/var/lib/cross-check-auth/state.json", "timeout": "3s", "tries": "25", "trusted-proxies": "10.0.0.0/8,192.0.2.7", "allow-http": "true", "allow-http-for": "emby:8096"}
+	want := FlagData{Kind: "emby", Server: "http://emby:8096", Listen: "127.0.0.1:9000", Watch: true, PassWhenUnreachable: true, Remember: 10 * time.Minute, RememberRefused: time.Minute, RememberName: 2 * time.Hour, BypassFor: 3 * time.Minute, BypassGrace: time.Minute, State: "/var/lib/cross-check-auth/state.json", Timeout: 3 * time.Second, Tries: 25, TrustedProxies: []string{"10.0.0.0/8", "192.0.2.7"}, Plain: settings.PlainHTTP{Server: "the server", Secret: "each user's key", Allow: true, For: []string{"emby:8096"}}} //nolint:gosec // G101: words for the help, not a credential
 
 	// a setting added to the program and not here would go untested; --config and --log are go-kt's own, and tested there
 	root := &cobra.Command{Use: testUse}
@@ -148,6 +148,7 @@ func TestSettingsThatCannotBeRightAreRefused(t *testing.T) {
 		"plain http allowed for another": {[]string{"--kind", "emby", "--server", "http://emby:8096", "--allow-http-for", "jellyfin:8096"}, []string{"plain http", "--allow-http-for emby:8096"}},
 		"both ways of allowing it":       {[]string{"--kind", "emby", "--server", "http://emby:8096", "--allow-http", "--allow-http-for", "emby:8096"}, []string{"--allow-http", "narrows nothing"}},
 		"a bypass shorter than nothing":  {[]string{"--kind", "emby", "--server", "http://127.0.0.1:8096", "--bypass-for", "-1m"}, []string{"--bypass-for", "CROSS_CHECK_AUTH_BYPASS_FOR"}},
+		"a grace shorter than nothing":   {[]string{"--kind", "emby", "--server", "http://127.0.0.1:8096", "--bypass-grace", "-1m"}, []string{"--bypass-grace", "CROSS_CHECK_AUTH_BYPASS_GRACE"}},
 		"no time to answer":              {[]string{"--kind", "emby", "--server", "http://127.0.0.1:8096", "--timeout", "0s"}, []string{"--timeout", "CROSS_CHECK_AUTH_TIMEOUT"}},
 		"nothing remembered":             {[]string{"--kind", "emby", "--server", "http://127.0.0.1:8096", "--remember", "0s", "--remember-refused", "-1s"}, []string{"--remember ", "--remember-refused", "CROSS_CHECK_AUTH_REMEMBER_REFUSED"}},
 		"no tries":                       {[]string{"--kind", "emby", "--server", "http://127.0.0.1:8096", "--tries", "0"}, []string{"--tries", "-1"}},
