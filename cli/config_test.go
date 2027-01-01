@@ -86,8 +86,8 @@ func TestDefaults(t *testing.T) {
 func TestEverySettingIsReadFromAFlagTheEnvironmentAndTheHomeFile(t *testing.T) {
 	t.Parallel()
 
-	given := map[string]string{"kind": "emby", "server": "http://emby:8096", "listen": "127.0.0.1:9000", "watch": "true", "strict": "true", "pass-when-unreachable": "true", "remember": "10m", "remember-refused": "1m", "remember-name": "2h", "bypass-for": "3m", "bypass-grace": "1m", "state": "/var/lib/cross-check-auth/state.json", "timeout": "3s", "tries": "25", "trusted-proxies": "10.0.0.0/8,192.0.2.7", "allow-http": "true", "allow-http-for": "emby:8096"}
-	want := FlagData{Kind: "emby", Server: "http://emby:8096", Listen: "127.0.0.1:9000", Watch: true, Strict: true, PassWhenUnreachable: true, Remember: 10 * time.Minute, RememberRefused: time.Minute, RememberName: 2 * time.Hour, BypassFor: 3 * time.Minute, BypassGrace: time.Minute, State: "/var/lib/cross-check-auth/state.json", Timeout: 3 * time.Second, Tries: 25, TrustedProxies: []string{"10.0.0.0/8", "192.0.2.7"}, Plain: settings.PlainHTTP{Server: "the server", Secret: "each user's key", Allow: true, For: []string{"emby:8096"}}} //nolint:gosec // G101: words for the help, not a credential
+	given := map[string]string{"kind": "emby", "server": "http://emby:8096", "listen": "127.0.0.1:9000", "watch": "true", "strict": "true", "open": "ping,connect", "close": "pictures", "pass-when-unreachable": "true", "remember": "10m", "remember-refused": "1m", "remember-name": "2h", "bypass-for": "3m", "bypass-grace": "1m", "state": "/var/lib/cross-check-auth/state.json", "timeout": "3s", "tries": "25", "trusted-proxies": "10.0.0.0/8,192.0.2.7", "allow-http": "true", "allow-http-for": "emby:8096"}
+	want := FlagData{Kind: "emby", Server: "http://emby:8096", Listen: "127.0.0.1:9000", Watch: true, Strict: true, Open: []string{"ping", "connect"}, Close: []string{"pictures"}, PassWhenUnreachable: true, Remember: 10 * time.Minute, RememberRefused: time.Minute, RememberName: 2 * time.Hour, BypassFor: 3 * time.Minute, BypassGrace: time.Minute, State: "/var/lib/cross-check-auth/state.json", Timeout: 3 * time.Second, Tries: 25, TrustedProxies: []string{"10.0.0.0/8", "192.0.2.7"}, Plain: settings.PlainHTTP{Server: "the server", Secret: "each user's key", Allow: true, For: []string{"emby:8096"}}} //nolint:gosec // G101: words for the help, not a credential
 
 	// a setting added to the program and not here would go untested; --config and --log are go-kt's own, and tested there
 	root := &cobra.Command{Use: testUse}
@@ -152,6 +152,12 @@ func TestSettingsThatCannotBeRightAreRefused(t *testing.T) {
 		"no time to answer":              {[]string{"--kind", "emby", "--server", "http://127.0.0.1:8096", "--timeout", "0s"}, []string{"--timeout", "CROSS_CHECK_AUTH_TIMEOUT"}},
 		"nothing remembered":             {[]string{"--kind", "emby", "--server", "http://127.0.0.1:8096", "--remember", "0s", "--remember-refused", "-1s"}, []string{"--remember ", "--remember-refused", "CROSS_CHECK_AUTH_REMEMBER_REFUSED"}},
 		"no tries":                       {[]string{"--kind", "emby", "--server", "http://127.0.0.1:8096", "--tries", "0"}, []string{"--tries", "-1"}},
+		"a rule there is not, opened":    {[]string{"--kind", "emby", "--server", "http://127.0.0.1:8096", "--open", "pign"}, []string{"--open", "CROSS_CHECK_AUTH_OPEN", `"pign"`, "emby has no", "ping", "forgot-password"}},
+		"a rule there is not, closed":    {[]string{"--kind", "emby", "--server", "http://127.0.0.1:8096", "--close", "ping,shares"}, []string{"--close", "CROSS_CHECK_AUTH_CLOSE", `"shares"`, "pictures"}},
+		"another kind's rule":            {[]string{"--kind", "emby", "--server", "http://127.0.0.1:8096", "--open", "quick-connect"}, []string{"--open", `"quick-connect"`, "emby has no"}},
+		"a rule opened and closed":       {[]string{"--kind", "emby", "--server", "http://127.0.0.1:8096", "--open", "ping", "--close", "Ping"}, []string{"--open", "--close", `"ping"`, "one or the other"}},
+		"a bypass opened":                {[]string{"--kind", "emby", "--server", "http://127.0.0.1:8096", "--open", "pictures"}, []string{"--open", `"pictures"`, "signed-in address"}},
+		"a path where a name goes":       {[]string{"--kind", "emby", "--server", "http://127.0.0.1:8096", "--close", "/System/Ping"}, []string{"--close", `"/system/ping"`, "name of a rule"}},
 		"a proxy that is no address":     {[]string{"--kind", "emby", "--server", "http://127.0.0.1:8096", "--trusted-proxies", "10.0.0.0/8,the-proxy"}, []string{"--trusted-proxies", `"the-proxy"`}},
 	} {
 		f, err := load(t, t.TempDir(), nil, c.args...)

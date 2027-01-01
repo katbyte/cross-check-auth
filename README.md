@@ -21,8 +21,9 @@ Each kind of server is a plug-in, a folder under [`lib/plugins`](lib/plugins):
 |---|---|---|
 | [Emby](lib/plugins/emby) | `emby` | subtitles |
 | [Jellyfin](lib/plugins/jellyfin) | `jellyfin` | films, audio, subtitles, live TV |
+| [Audiobookshelf](lib/plugins/audiobookshelf) | `audiobookshelf` | covers, the book being played |
 
-Audiobookshelf is next. A server not listed needs a plug-in written for it: [how](lib/plugins/README.md#adding-one).
+A server not listed needs a plug-in written for it: [how](lib/plugins/README.md#adding-one).
 
 ## Install
 
@@ -90,11 +91,13 @@ Each setting is a flag, an environment variable or a line in `~/.cross-check-aut
 
 | Flag | Environment | Default | What it sets |
 |---|---|---|---|
-| `--kind` | `CROSS_CHECK_AUTH_KIND` | | `emby` or `jellyfin` |
+| `--kind` | `CROSS_CHECK_AUTH_KIND` | | `emby`, `jellyfin` or `audiobookshelf` |
 | `--server` | `CROSS_CHECK_AUTH_SERVER` | | the server's own address, not the public one |
 | `--listen` | `CROSS_CHECK_AUTH_LISTEN` | `:8099` | where the proxy asks |
 | `--watch` | `CROSS_CHECK_AUTH_WATCH` | off | pass everything and log what would have been refused |
 | `--strict` | `CROSS_CHECK_AUTH_STRICT` | off | pass with no key only what no setup can do without |
+| `--open` | `CROSS_CHECK_AUTH_OPEN` | | rules `--strict` leaves passed, by name, as `ping` |
+| `--close` | `CROSS_CHECK_AUTH_CLOSE` | | rules whose paths need a key, by name, as `share` |
 | `--remember` | `CROSS_CHECK_AUTH_REMEMBER` | `5m` | how long an accepted key passes without asking again |
 | `--remember-refused` | `CROSS_CHECK_AUTH_REMEMBER_REFUSED` | `30s` | the same for a refused key |
 | `--remember-name` | `CROSS_CHECK_AUTH_REMEMBER_NAME` | `1h` | how long an address keeps the name last signed in from it |

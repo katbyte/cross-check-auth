@@ -26,8 +26,8 @@ func TestTheServerAnswersItsUncheckedPathsWithoutAKey(t *testing.T) {
 	}
 
 	// and it does check keys elsewhere, which is what makes it possible to ask it
-	if got := ask(t, server, http.MethodGet, as(t).inAddress(as(t).api+"/Items", madeUp)); got.status != http.StatusUnauthorized {
-		t.Errorf("the server's own answer to a made-up key on /Items: %d, want 401", got.status)
+	if got := ask(t, server, http.MethodGet, as(t).inAddress(as(t).list, madeUp)); got.status != http.StatusUnauthorized {
+		t.Errorf("the server's own answer to a made-up key on %s: %d, want 401", as(t).list, got.status)
 	}
 }
 
@@ -35,27 +35,46 @@ func TestTheServerAnswersItsUncheckedPathsWithoutAKey(t *testing.T) {
 // rest of the API alike. The key counts wherever an app puts it.
 func TestThroughTheProxyAKeyIsNeeded(t *testing.T) {
 	live(t)
-	gate(t)
+	// no passing for the address alone: some of these paths are ones an app in use asks for bare, and this address is about to be signed in from
+	gate(t, "--bypass-for", "0")
 
 	// signing in goes through the proxy too: it is one of the paths that need no key
 	key := signIn(t, proxy, viewer, "acceptance-phone")
 	s := as(t)
 
+	type asked struct {
+		address string
+		headers []string
+		status  int
+	}
+
 	for _, path := range unchecked(t) {
-		for what, c := range map[string]struct {
-			address string
-			headers []string
-			status  int
-		}{
+		cases := map[string]asked{
 			"no key":                           {path, nil, http.StatusUnauthorized},
 			"a made-up key":                    {s.inAddress(path, madeUp), nil, http.StatusUnauthorized},
 			"a made-up key in a header":        {path, s.withKey(madeUp), http.StatusUnauthorized},
 			"the key in the address":           {s.inAddress(path, key), nil, http.StatusOK},
-			"the key in the address, capitals": {path + "?" + strings.ToUpper(s.param) + "=" + key, nil, http.StatusOK},
 			"the key in a header":              {path, s.withKey(key), http.StatusOK},
-			"the key in the sign-in header":    {path, []string{s.signIn, identity(t, "acceptance-phone") + `, Token="` + key + `"`}, http.StatusOK},
 			"a made-up header over a real key": {s.inAddress(path, key), s.withKey(madeUp), http.StatusUnauthorized},
-		} {
+		}
+
+		// a name in capitals is a key only to a server that reads it so
+		cases["the key in the address, capitals"] = asked{path + "?" + strings.ToUpper(s.param) + "=" + key, nil, http.StatusUnauthorized}
+		if s.anyCase {
+			cases["the key in the address, capitals"] = asked{path + "?" + strings.ToUpper(s.param) + "=" + key, nil, http.StatusOK}
+		}
+
+		if s.signIn != "" {
+			cases["the key in the sign-in header"] = asked{path, []string{s.signIn, identity(t, "acceptance-phone") + `, Token="` + key + `"`}, http.StatusOK}
+		}
+
+		if s.cookie != "" {
+			cases["the key in the web app's cookie"] = asked{path, []string{"Cookie", "theme=dark; " + s.cookie + "=" + key}, http.StatusOK}
+			cases["a made-up cookie"] = asked{path, []string{"Cookie", s.cookie + "=" + madeUp}, http.StatusUnauthorized}
+			cases["a made-up cookie beside the key"] = asked{path, append(s.withKey(key), "Cookie", s.cookie+"="+madeUp), http.StatusUnauthorized}
+		}
+
+		for what, c := range cases {
 			got := ask(t, proxy, http.MethodGet, c.address, c.headers...)
 			if got.status != c.status {
 				t.Errorf("%s, %s: %d, want %d", path, what, got.status, c.status)
@@ -66,11 +85,11 @@ func TestThroughTheProxyAKeyIsNeeded(t *testing.T) {
 		}
 	}
 
-	if got := ask(t, proxy, http.MethodGet, s.api+"/Items"); got.status != http.StatusUnauthorized {
-		t.Errorf("the list of items, no key: %d, want 401", got.status)
+	if got := ask(t, proxy, http.MethodGet, s.list); got.status != http.StatusUnauthorized {
+		t.Errorf("%s, no key: %d, want 401", s.list, got.status)
 	}
-	if got := ask(t, proxy, http.MethodGet, s.api+"/Items?Recursive=true&IncludeItemTypes=Movie&"+s.param+"="+key); got.status != http.StatusOK || !strings.Contains(got.body, "Alien") {
-		t.Errorf("the list of films, the key: %d, want the list", got.status)
+	if got := ask(t, proxy, http.MethodGet, s.inAddress(s.named, key)); got.status != http.StatusOK || !strings.Contains(got.body, s.thing) {
+		t.Errorf("what the server holds, the key: %d, want it to name %s", got.status, s.thing)
 	}
 }
 
@@ -80,19 +99,29 @@ func TestThroughTheProxyTheOpenPathsNeedNoKey(t *testing.T) {
 	live(t)
 	gate(t)
 
-	if got := ask(t, proxy, http.MethodGet, "/web/index.html"); got.status != http.StatusOK || !strings.Contains(strings.ToLower(got.body), "<html") {
+	if got := ask(t, proxy, http.MethodGet, as(t).page); got.status != http.StatusOK || !strings.Contains(strings.ToLower(got.body), "<html") {
 		t.Errorf("the web app: %d, want its page", got.status)
 	}
 
-	got := ask(t, proxy, http.MethodGet, strings.ToLower(as(t).api+"/System/Info/Public"))
+	got := ask(t, proxy, http.MethodGet, as(t).public)
 
-	var info struct{ ServerName, Version string }
-	if err := json.Unmarshal([]byte(got.body), &info); got.status != http.StatusOK || err != nil || info.Version == "" {
-		t.Errorf("the server's name and version: %d %q (%v)", got.status, got.body, err)
+	// Audiobookshelf calls its version by another name
+	var info struct {
+		Version       string
+		ServerVersion string `json:"serverVersion"`
+	}
+	if err := json.Unmarshal([]byte(got.body), &info); got.status != http.StatusOK || err != nil || info.Version+info.ServerVersion == "" {
+		t.Errorf("the server's version: %d %q (%v)", got.status, got.body, err)
+	}
+
+	// Audiobookshelf answers this only for its phone app's address, and only about a book's pages and its cover
+	preflight, origin := as(t).list, "https://app.example.net"
+	if kind == "audiobookshelf" {
+		preflight, origin = "/api/items/"+book(t)+"/ebook", "capacitor://localhost"
 	}
 
 	// a setup can do without this one, so strict it needs a key
-	got = ask(t, proxy, http.MethodOptions, as(t).api+"/Items", "Origin", "https://app.example.net", "Access-Control-Request-Method", "GET")
+	got = ask(t, proxy, http.MethodOptions, preflight, "Origin", origin, "Access-Control-Request-Method", "GET")
 	if answered := got.status < http.StatusMultipleChoices; answered == strict {
 		t.Errorf("a browser's question before a request, strict %v: %d", strict, got.status)
 	}
@@ -106,9 +135,10 @@ func TestThroughTheProxyTheOpenPathsNeedNoKey(t *testing.T) {
 // place, which is why only the plain one is ever matched against the list of open paths.
 func TestNoSpellingOfAPathGetsPastWithoutAKey(t *testing.T) {
 	live(t)
-	gate(t)
+	// no passing for an address that has just started: some of these paths are ones an app in use asks for bare
+	gate(t, "--bypass-for", "0")
 
-	// the first is a subtitle and the last, on Jellyfin, the film itself
+	// the first is a subtitle or a cover and the last, but on Emby, the film or the book itself
 	listed := unchecked(t)
 
 	for _, plain := range []string{listed[0], listed[len(listed)-1]} {
@@ -122,6 +152,9 @@ func TestNoSpellingOfAPathGetsPastWithoutAKey(t *testing.T) {
 			"/emby" + plain,
 			"/mediabrowser" + plain,
 			"/emby/emby" + plain,
+			"/audiobookshelf" + plain,
+			"/AUDIOBOOKSHELF" + plain,
+			"/audiobookshelf/audiobookshelf" + plain,
 			"/" + plain,
 			strings.Replace(plain, "/"+second, "//"+second, 1),
 			strings.Replace(plain, "/"+second, "/./"+second, 1),
@@ -160,8 +193,8 @@ func TestNoSpellingOfAPathGetsPastWithoutAKey(t *testing.T) {
 			}
 		}
 
-		if read < 5 {
-			t.Errorf("the server itself read %d spellings of %s as the same place: the test wants at least a handful that would work without the program", read, plain)
+		if read < as(t).spellings {
+			t.Errorf("the server itself read %d spellings of %s as the same place: the test wants at least %d that would work without the program", read, plain, as(t).spellings)
 		}
 		t.Logf("the server itself reads %d spellings of %s as the same place", read, plain)
 	}
@@ -171,17 +204,18 @@ func TestNoSpellingOfAPathGetsPastWithoutAKey(t *testing.T) {
 // have been refused and that no key was found.
 func TestWatchingRefusesNothing(t *testing.T) {
 	live(t)
-	g := gate(t, "--watch")
+	// no passing for an address that has just started, which would be a pass and not a refusal let through
+	g := gate(t, "--watch", "--bypass-grace", "0")
 
-	subtitle := subtitlePath(t)
+	path := unchecked(t)[0]
 
-	if got := ask(t, proxy, http.MethodGet, subtitle); got.status != http.StatusOK || !strings.Contains(got.body, subtitleText) {
-		t.Errorf("the subtitle with no key, watching: %d, want it passed", got.status)
+	if got := ask(t, proxy, http.MethodGet, path); got.status != http.StatusOK || !handedOver(path, got) {
+		t.Errorf("%s with no key, watching: %d, want it passed", path, got.status)
 	}
 
 	var line string
 	for each := range strings.SplitSeq(g.decisions.String(), "\n") {
-		if strings.Contains(each, "path="+subtitle) {
+		if strings.Contains(each, "path="+path) {
 			line = each
 		}
 	}
@@ -229,7 +263,7 @@ func TestTheProxyLogsWhoIsSignedIn(t *testing.T) {
 	key := signIn(t, proxy, viewer, "acceptance-laptop")
 
 	// paths no other test asks for, so the lines found are this test's
-	keyed, keyless := as(t).api+"/Items/Counts", "/web/manifest.json"
+	keyed, keyless := as(t).cheap, as(t).file
 
 	// a name the request brings with it is thrown away: only the program's word reaches the log and the server
 	if got := ask(t, proxy, http.MethodGet, keyed, append(as(t).withKey(key), "X-Cross-Check-Auth-User", "mallory", "X-Cross-Check-Auth-User-From", "key")...); got.status != http.StatusOK {
@@ -263,14 +297,14 @@ func TestTheProxyLogsWhetherARefusalIsFromAKnownAddress(t *testing.T) {
 	gate(t)
 
 	// addresses no other test asks for, so the lines found are this test's
-	stranger, known := as(t).api+"/Items/Counts?refused=stranger", as(t).api+"/Items/Counts?refused=known"
+	stranger, known := as(t).cheap+"?refused=stranger", as(t).cheap+"?refused=known"
 
 	if got := ask(t, proxy, http.MethodGet, stranger, "X-Cross-Check-Auth-User", viewer, "X-Cross-Check-Auth-User-From", "memory"); got.status != http.StatusUnauthorized {
 		t.Fatalf("%s with no key, before anyone signed in: %d", stranger, got.status)
 	}
 
 	key := signIn(t, proxy, viewer, "acceptance-laptop")
-	if got := ask(t, proxy, http.MethodGet, as(t).api+"/Items/Counts", as(t).withKey(key)...); got.status != http.StatusOK {
+	if got := ask(t, proxy, http.MethodGet, as(t).cheap, as(t).withKey(key)...); got.status != http.StatusOK {
 		t.Fatalf("with the key: %d", got.status)
 	}
 	if got := ask(t, proxy, http.MethodGet, known); got.status != http.StatusUnauthorized {
@@ -298,39 +332,55 @@ func TestTheProxyLogsWhetherARefusalIsFromAKnownAddress(t *testing.T) {
 // like any other, so a stranger gets nowhere with it.
 func TestAnAppInUseIsPassedWithoutItsKey(t *testing.T) {
 	live(t)
-	if as(t).bypass == "" {
+	if len(as(t).bypass) == 0 {
 		t.Skip("this kind of server lists no such path")
 	}
 	// no grace after starting, which would pass the stranger too
 	gate(t, "--bypass-grace", "0")
 
-	// addresses no other test asks for, so the lines found are this test's
-	stranger, known := as(t).bypass+"?asked=stranger", as(t).bypass+"?asked=known"
+	// the header one of them takes, and none for the rest
+	said := func(b [4]string) []string {
+		if b[2] == "" {
+			return nil
+		}
 
-	if got := ask(t, proxy, http.MethodGet, stranger); got.status != http.StatusUnauthorized {
-		t.Fatalf("%s with no key, before anyone signed in: %d", stranger, got.status)
+		return b[2:]
+	}
+
+	// addresses no other test asks for, so the lines found are this test's
+	for _, b := range as(t).bypass {
+		if got := ask(t, proxy, b[0], with(b[1], "asked=stranger"), said(b)...); got.status != http.StatusUnauthorized {
+			t.Fatalf("%s %s with no key, before anyone signed in: %d", b[0], b[1], got.status)
+		}
 	}
 
 	key := signIn(t, proxy, viewer, "acceptance-tv")
-	if got := ask(t, proxy, http.MethodGet, as(t).api+"/Items/Counts", as(t).withKey(key)...); got.status != http.StatusOK {
+	if got := ask(t, proxy, http.MethodGet, as(t).cheap, as(t).withKey(key)...); got.status != http.StatusOK {
 		t.Fatalf("with the key: %d", got.status)
 	}
-	ask(t, proxy, http.MethodGet, known)
 
-	// Traefik writes its log a moment after it answers
-	var before, after []accessLine
-	for range 50 {
-		if before, after = accessLog(t, stranger), accessLog(t, known); len(before) > 0 && len(after) > 0 {
-			break
+	for _, b := range as(t).bypass {
+		ask(t, proxy, b[0], with(b[1], "asked=known"), said(b)...)
+	}
+
+	for _, b := range as(t).bypass {
+		stranger, known := with(b[1], "asked=stranger"), with(b[1], "asked=known")
+
+		// Traefik writes its log a moment after it answers
+		var before, after []accessLine
+		for range 50 {
+			if before, after = accessLog(t, stranger), accessLog(t, known); len(before) > 0 && len(after) > 0 {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
 		}
-		time.Sleep(100 * time.Millisecond)
-	}
 
-	if len(before) == 0 || before[len(before)-1].OriginStatus != 0 || before[len(before)-1].RefusedFrom != "" {
-		t.Errorf("the access log before anyone signed in: %+v, want a request that never reached the server", before)
-	}
-	if len(after) == 0 || after[len(after)-1].OriginStatus == 0 || after[len(after)-1].User != viewer || after[len(after)-1].From != "memory" {
-		t.Errorf("the access log after signing in: %+v, want a request the server answered, put down to %s from memory", after, viewer)
+		if len(before) == 0 || before[len(before)-1].OriginStatus != 0 || before[len(before)-1].RefusedFrom != "" {
+			t.Errorf("the access log for %s %s before anyone signed in: %+v, want a request that never reached the server", b[0], b[1], before)
+		}
+		if len(after) == 0 || after[len(after)-1].OriginStatus == 0 || after[len(after)-1].User != viewer || after[len(after)-1].From != "memory" {
+			t.Errorf("the access log for %s %s after signing in: %+v, want a request the server answered, put down to %s from memory", b[0], b[1], after, viewer)
+		}
 	}
 }
 
@@ -374,10 +424,46 @@ func TestStrictClosesWhatASetupCanDoWithout(t *testing.T) {
 	}
 }
 
+// A rule is opened and closed by its name, the same name on every kind of server. Strict, a ping that was opened is still passed and the rest
+// of what strict closes is not. What an app asks before sign-in, once closed, needs a key like any other path.
+func TestARuleIsOpenedAndClosedByName(t *testing.T) {
+	live(t)
+	gate(t, "--strict", "--open", "ping", "--close", "before-sign-in")
+	s := as(t)
+
+	for _, path := range s.ping {
+		if got := ask(t, proxy, http.MethodGet, path); got.status == http.StatusUnauthorized {
+			t.Errorf("%s with no key, strict with ping opened: %d, want it passed", path, got.status)
+		}
+	}
+
+	for _, o := range s.optional {
+		if slices.Contains(s.ping, o[1]) {
+			continue
+		}
+		if got := ask(t, proxy, o[0], o[1]); got.status != http.StatusUnauthorized {
+			t.Errorf("%s %s with no key, strict: %d, want 401 since only ping was opened", o[0], o[1], got.status)
+		}
+	}
+
+	if got := ask(t, proxy, http.MethodGet, s.public); got.status != http.StatusUnauthorized {
+		t.Errorf("%s with no key, closed by name: %d, want 401", s.public, got.status)
+	}
+
+	// signing in was not closed, and a key opens what was
+	key := signIn(t, proxy, viewer, "acceptance-names")
+	if got := ask(t, proxy, http.MethodGet, s.public, s.withKey(key)...); got.status != http.StatusOK {
+		t.Errorf("%s with the key, closed by name: %d, want 200", s.public, got.status)
+	}
+}
+
 // A plug-in's settings page lives in the web app's folder, and the server hands it to anyone. Through the proxy a stranger is refused it, while
 // the web app's own files stay open, since nobody could sign in without them.
 func TestAPlugInPageIsNotForStrangers(t *testing.T) {
 	live(t)
+	if kind == "audiobookshelf" {
+		t.Skip("this kind of server has no plug-ins")
+	}
 	// no grace after starting, which would pass the stranger too
 	gate(t, "--bypass-grace", "0")
 
@@ -394,30 +480,83 @@ func TestAPlugInPageIsNotForStrangers(t *testing.T) {
 	}
 }
 
+// lent is a key of the viewer's and the way to take it away, asked of the server itself so the program is told nothing. Emby and Jellyfin cancel
+// a key when its user signs out. Audiobookshelf does not: a key from signing in lives out its hour, so there it is an API key, deleted.
+func lent(t *testing.T) (key string, takeAway func()) {
+	t.Helper()
+
+	s := as(t)
+
+	if kind != "audiobookshelf" {
+		key = signIn(t, proxy, viewer, "acceptance-tablet")
+
+		return key, func() {
+			if got, err := request(t, server, http.MethodPost, s.api+"/Sessions/Logout", "", append(s.withKey(key), "Content-Length", "0")...); err != nil || got.status >= http.StatusBadRequest {
+				t.Fatalf("signing out: %d (%v)", got.status, err)
+			}
+		}
+	}
+
+	var users struct {
+		Users []struct {
+			ID       string `json:"id"`
+			Username string `json:"username"`
+		} `json:"users"`
+	}
+	asAdmin(t, "/api/users", &users)
+
+	var id string
+	for _, u := range users.Users {
+		if u.Username == viewer {
+			id = u.ID
+		}
+	}
+
+	got, err := request(t, server, http.MethodPost, "/api/api-keys", `{"name":"cross-check-auth acceptance","isActive":true,"userId":"`+id+`"}`, s.withKey(adminKey)...)
+	if err != nil || got.status != http.StatusOK {
+		t.Fatalf("making an API key for %s: %d %s (%v)", viewer, got.status, got.body, err)
+	}
+
+	var made struct {
+		APIKey struct {
+			ID     string `json:"id"`
+			APIKey string `json:"apiKey"`
+		} `json:"apiKey"`
+	}
+	if err := json.Unmarshal([]byte(got.body), &made); err != nil || made.APIKey.APIKey == "" {
+		t.Fatalf("making an API key for %s gave none: %v", viewer, err)
+	}
+
+	return seen(made.APIKey.APIKey), func() {
+		if got, err := request(t, server, http.MethodDelete, "/api/api-keys/"+made.APIKey.ID, "", s.withKey(adminKey)...); err != nil || got.status >= http.StatusBadRequest {
+			t.Fatalf("deleting the API key: %d (%v)", got.status, err)
+		}
+	}
+}
+
 // A key taken away stops working once it is forgotten, and not before: that wait is the price of answering from memory.
 func TestAKeyTakenAwayStopsWorking(t *testing.T) {
 	live(t)
-	gate(t, "--remember", "3s")
+	// no passing for the address alone, which has just had a key accepted from it
+	gate(t, "--remember", "3s", "--bypass-for", "0")
 
-	key := signIn(t, proxy, viewer, "acceptance-tablet")
+	key, takeAway := lent(t)
 	s := as(t)
+	path := unchecked(t)[0]
 
-	if got := ask(t, proxy, http.MethodGet, s.inAddress(s.api+"/Items", key)); got.status != http.StatusOK {
+	if got := ask(t, proxy, http.MethodGet, s.inAddress(s.list, key)); got.status != http.StatusOK {
 		t.Fatalf("the key, fresh: %d", got.status)
 	}
 
-	// signing out is asked of the server itself, so the program is told nothing
-	if got, err := request(t, server, http.MethodPost, s.api+"/Sessions/Logout", "", append(s.withKey(key), "Content-Length", "0")...); err != nil || got.status >= http.StatusBadRequest {
-		t.Fatalf("signing out: %d (%v)", got.status, err)
-	}
+	takeAway()
 
-	if got := ask(t, proxy, http.MethodGet, s.inAddress(subtitlePath(t), key)); got.status != http.StatusOK {
+	if got := ask(t, proxy, http.MethodGet, s.inAddress(path, key)); got.status != http.StatusOK {
 		t.Errorf("the key just after it was taken away: %d, want it remembered a little longer", got.status)
 	}
 
 	time.Sleep(4 * time.Second)
 
-	if got := ask(t, proxy, http.MethodGet, s.inAddress(subtitlePath(t), key)); got.status != http.StatusUnauthorized {
+	if got := ask(t, proxy, http.MethodGet, s.inAddress(path, key)); got.status != http.StatusUnauthorized {
 		t.Errorf("the key once it is forgotten: %d, want 401", got.status)
 	}
 }
@@ -427,7 +566,7 @@ func TestMadeUpKeysAreTurnedAway(t *testing.T) {
 	live(t)
 	g := gate(t, "--tries", "4")
 
-	items := as(t).api + "/Items"
+	items := as(t).list
 
 	for i := range 4 {
 		if got := ask(t, proxy, http.MethodGet, as(t).inAddress(items, "made-up-key-"+strconv.Itoa(i))); got.status != http.StatusUnauthorized {
@@ -484,6 +623,9 @@ func devices(t *testing.T) map[string]device {
 // is the only request with the key the server sees.
 func TestTryingAKeyLeavesTheDeviceAlone(t *testing.T) {
 	live(t)
+	if kind == "audiobookshelf" {
+		t.Skip("this kind of server keeps no record of a device that a request could rewrite")
+	}
 	g := gate(t, "--remember", "1s")
 
 	key := signIn(t, proxy, viewer, "acceptance-television")
@@ -532,7 +674,7 @@ func TestWhenTheServerStopsAnswering(t *testing.T) {
 
 	// asked of the program itself, as the proxy asks it: with the server stopped the proxy has nothing to pass a request on to
 	asked := func(key string) int {
-		return ask(t, "http://"+listen, http.MethodGet, "/", append(as(t).withKey(key), "X-Forwarded-Method", "GET", "X-Forwarded-Uri", as(t).api+"/Items")...).status
+		return ask(t, "http://"+listen, http.MethodGet, "/", append(as(t).withKey(key), "X-Forwarded-Method", "GET", "X-Forwarded-Uri", as(t).list)...).status
 	}
 
 	if got := asked(known); got != http.StatusOK {

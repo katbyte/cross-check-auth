@@ -66,7 +66,7 @@ func New(o Options) *Jellyfin {
 	client.Timeout = timeout
 	client.CheckRedirect = httpc.RefuseRedirects("the server's address should be the Jellyfin server itself, not something that sends requests on elsewhere")
 
-	return &Jellyfin{server: o.Server, client: client, table: plugins.NewTable(plugins.Kept(rules, o.Strict)...)}
+	return &Jellyfin{server: o.Server, client: client, table: plugins.NewTable(plugins.Kept(rules, o)...)}
 }
 
 func (*Jellyfin) Name() string { return Name }

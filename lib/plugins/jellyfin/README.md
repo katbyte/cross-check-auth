@@ -27,9 +27,11 @@ Jellyfin reads a path in any case, and with `.`, `..` and percent-encoding in it
 
 ## Paths passed from a signed-in address
 
+Each group of paths from here down is a rule, and its name is what `--open` and `--close` take.
+
 An app asks for these with no key while it is in use. They are passed without one only from an address a key was accepted from in the last ten minutes (`--bypass-for`), and logged as `bypassed`. From anywhere else they need a key.
 
-**A plug-in's settings page, which the web app may ask for with no key.**
+**A plug-in's settings page, which the web app may ask for with no key.** Rule `plugin-page`.
 
 - `/web/ConfigurationPage` (GET, HEAD)
 
@@ -39,12 +41,12 @@ Jellyfin sends a plug-in's settings page to anyone, which tells a stranger which
 
 Passed without one, and only when written plainly: any other spelling needs a key.
 
-**The web app's own files, which a browser loads before anyone has signed in.**
+**The web app's own files, which a browser loads before anyone has signed in.** Rule `web-app`.
 
 - `/` (GET, HEAD)
 - `/web/*` (GET, HEAD), but not `/web/ConfigurationPage` or `/web/ConfigurationPages`
 
-**An app asks this before sign-in, to find the server and draw its sign-in screen.**
+**An app asks this before sign-in, to find the server and draw its sign-in screen.** Rule `before-sign-in`.
 
 - `/System/Info/Public` (GET, HEAD)
 - `/Users/Public` (GET, HEAD)
@@ -54,7 +56,7 @@ Passed without one, and only when written plainly: any other spelling needs a ke
 - `/Branding/Splashscreen` (GET, HEAD)
 - `/QuickConnect/Enabled` (GET, HEAD)
 
-**Signing in: the caller has no key yet.**
+**Signing in: the caller has no key yet.** Rule `sign-in`.
 
 - `/Users/AuthenticateByName` (POST)
 
@@ -62,23 +64,23 @@ Passed without one, and only when written plainly: any other spelling needs a ke
 
 Passed with no key unless `--strict` is set. Turn it on if nobody outside uses these: each then needs a key, which its caller does not have.
 
-**Asking for a forgotten password: the caller has no key yet.**
+**Asking for a forgotten password: the caller has no key yet.** Rule `forgot-password`.
 
 - `/Users/ForgotPassword` (POST)
 - `/Users/ForgotPassword/Pin` (POST)
 
-**Signing in with Quick Connect: the caller has no key yet.**
+**Signing in with Quick Connect: the caller has no key yet.** Rule `quick-connect`.
 
 - `/QuickConnect/Initiate` (POST)
 - `/QuickConnect/Connect` (GET, HEAD)
 - `/Users/AuthenticateWithQuickConnect` (POST)
 
-**Whether the server is there, as a monitor asks it.**
+**Whether the server is there, as a monitor asks it.** Rule `ping`.
 
 - `/System/Ping` (GET, HEAD, POST)
 - `/health` (GET, HEAD)
 
-**A browser asks this before a request from another site's page, and never puts a key on it.**
+**A browser asks this before a request from another site's page, and never puts a key on it.** Rule `preflight`.
 
 - `/*` (OPTIONS)
 

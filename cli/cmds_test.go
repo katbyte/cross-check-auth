@@ -100,8 +100,8 @@ func TestPathsListsEveryPathWithItsReason(t *testing.T) {
 				part = optional
 			}
 
-			if !strings.Contains(part, "  "+p.Path+"\n") || !strings.Contains(part, p.Why) {
-				t.Errorf("%s is not in its list with its reason:\n%s", p.Path, printed)
+			if !strings.Contains(part, "  "+p.Path+"\n") || !strings.Contains(part, "\n  "+p.Name+": "+p.Why+"\n") {
+				t.Errorf("%s is not in its list with its name and reason:\n%s", p.Path, printed)
 			}
 
 			if len(p.Except) > 0 && !strings.Contains(part, "  but not "+strings.Join(p.Except, ", ")+"\n") {
@@ -155,8 +155,8 @@ func TestTheDocsListEveryPath(t *testing.T) {
 			if !strings.Contains(string(docs), "`"+p.Path+"`") {
 				t.Errorf("lib/plugins/%s/README.md does not list %s", name, p.Path)
 			}
-			if !strings.Contains(string(docs), p.Why) {
-				t.Errorf("lib/plugins/%s/README.md does not give the reason for %s: %s", name, p.Path, p.Why)
+			if !strings.Contains(string(docs), "**"+p.Why+"** Rule `"+p.Name+"`.") {
+				t.Errorf("lib/plugins/%s/README.md does not give the reason for %s and its rule's name: %s, %s", name, p.Path, p.Why, p.Name)
 			}
 
 			for _, e := range p.Except {
@@ -351,6 +351,64 @@ func TestServeStrictClosesWhatASetupCanDoWithout(t *testing.T) {
 			if got := asked(t, at, c.method, c.path); got.status != http.StatusOK {
 				t.Errorf("strict %v: %s %s with no key: %d, want 200 either way", strict, c.method, c.path, got.status)
 			}
+		}
+	}
+}
+
+// A rule is opened and closed by name: strict, one that was opened is still passed, and one that was closed needs a key though strict would
+// have kept it. The log names the rule a request came under, and the start says what was closed that an app needs.
+//
+//nolint:paralleltest // alone sets the process's environment
+func TestServeOpensAndClosesARuleByName(t *testing.T) {
+	alone(t)
+
+	s := embytest.New(t)
+	at, printed := serving(t, s, "--strict", "--open", "ping, Connect", "--close", "before-sign-in")
+
+	for _, c := range []struct {
+		method, path string
+		want         int
+	}{
+		{"GET", "/emby/System/Ping", http.StatusOK},
+		{"GET", "/emby/Connect/Exchange", http.StatusOK},
+		{"POST", "/emby/Users/ForgotPassword", http.StatusUnauthorized},
+		{"OPTIONS", "/emby/Items", http.StatusUnauthorized},
+		{"GET", "/emby/System/Info/Public", http.StatusUnauthorized},
+		{"GET", "/emby/Users/Public", http.StatusUnauthorized},
+		{"POST", "/emby/Users/AuthenticateByName", http.StatusOK},
+		{"GET", "/web/index.html", http.StatusOK},
+	} {
+		if got := asked(t, at, c.method, c.path); got.status != c.want {
+			t.Errorf("%s %s with no key: %d, want %d", c.method, c.path, got.status, c.want)
+		}
+	}
+
+	lines := strings.Split(strings.TrimSpace(printed.String()), "\n")
+	if len(lines) != 8 || !strings.Contains(lines[0], "rule=ping") || !strings.Contains(lines[1], "rule=connect") || strings.Contains(lines[2], "rule=") || strings.Contains(lines[4], "rule=") || !strings.Contains(lines[6], "rule=sign-in") || !strings.Contains(lines[7], "rule=web-app") {
+		t.Errorf("the decisions on standard output:\n%s", printed.String())
+	}
+}
+
+// The paths command lists what is passed once rules are opened and closed by name, and refuses a name the kind does not have.
+//
+//nolint:paralleltest // alone sets the process's environment
+func TestPathsGoesByTheRulesOpenedAndClosed(t *testing.T) {
+	alone(t)
+
+	printed, err := run(t, "paths", "--kind", "audiobookshelf", "--strict", "--open", "ping", "--close", "sign-out,pages")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for part, want := range map[string]bool{"  ping: ": true, "  /healthcheck\n": true, "since --open names them": true, "  feed: ": false, "  share: ": false, "  sign-out: ": false, "  /logout\n": false, "  pages: ": false, "  /login\n": true, "  buttons: ": true, "  sign-in: ": true, "  player: ": true, "unless --strict is set": false} {
+		if strings.Contains(printed, part) != want {
+			t.Errorf("listed %q: %v, want %v:\n%s", part, !want, want, printed)
+		}
+	}
+
+	for _, args := range [][]string{{"--open", "pign"}, {"--close", "shares"}, {"--open", "live"}, {"--open", "feed", "--close", "feed"}} {
+		if _, err := run(t, append([]string{"paths", "--kind", "audiobookshelf"}, args...)...); err == nil {
+			t.Errorf("paths %v: accepted", args)
 		}
 	}
 }

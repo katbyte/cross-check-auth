@@ -195,9 +195,9 @@ test-live: ## Run the live tests against the server named by CROSS_CHECK_AUTH_TE
 	go test -tags acceptance -count=1 ./acceptance/ -timeout ${TEST_TIMEOUT} -v
 
 # the live suite runs once for each kind of server unless KINDS narrows it: make testacc KINDS=emby
-KINDS?=emby jellyfin
+KINDS?=emby jellyfin audiobookshelf
 
-# testacc runs the live tests against a throwaway server of its own: .scripts/testenv.sh starts one in Docker with one film, an
+# testacc runs the live tests against a throwaway server of its own: .scripts/testenv.sh starts one in Docker with one film or book, an
 # administrator and a viewer, and removes it afterwards. the suite runs twice against it, as the program is by default and then with
 # --strict, which CROSS_CHECK_AUTH_TEST_STRICT=true asks for
 testacc: ## Run the live tests against a throwaway server in Docker, for each kind

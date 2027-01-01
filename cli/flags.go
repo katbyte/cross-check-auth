@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,6 +44,8 @@ type FlagData struct {
 	Listen              string
 	Watch               bool
 	Strict              bool
+	Open                []string
+	Close               []string
 	PassWhenUnreachable bool
 	Remember            time.Duration
 	RememberRefused     time.Duration
@@ -69,6 +72,8 @@ func configureFlags(root *cobra.Command, from settings.From) (f *FlagData, load 
 	pflags.StringVar(&f.Listen, "listen", defaultListen, "answer the proxy on this address; keep it where only the proxy can reach it")
 	pflags.BoolVar(&f.Watch, "watch", false, "pass every request, and log what would have been refused: for seeing what a rule would break before it is enforced")
 	pflags.BoolVar(&f.Strict, "strict", false, "pass with no key only what no setup can do without: other ways to sign in, a forgotten password, a monitor's ping and a browser's question from another site then need a key")
+	pflags.StringSliceVar(&f.Open, "open", nil, "rules --strict leaves passed with no key, by the names the paths command prints, e.g. ping")
+	pflags.StringSliceVar(&f.Close, "close", nil, "rules whose paths need a key whatever else is set, by the names the paths command prints, e.g. share")
 	pflags.BoolVar(&f.PassWhenUnreachable, "pass-when-unreachable", false, "pass a request whose key cannot be judged because the server cannot be asked; unset, it is refused")
 	pflags.DurationVar(&f.Remember, "remember", answers.DefaultRemember, "how long an accepted key is passed without asking the server again, so how long a key taken away keeps working")
 	pflags.DurationVar(&f.RememberRefused, "remember-refused", answers.DefaultRememberRefused, "how long a refused key is refused without asking the server again")
@@ -94,12 +99,80 @@ func (f *FlagData) listing() (plugins.Plugin, error) {
 		return nil, fmt.Errorf("--kind (%s) takes %s, and not %q", envName("kind"), strings.Join(kindNames, " or "), f.Kind)
 	}
 
+	if err := f.named(); err != nil {
+		return nil, err
+	}
+
 	return f.made(nil), nil
 }
 
 // made is the plug-in the settings name, for a server. What is sent to the server is traced to the process's log at --log trace, every key blanked.
 func (f *FlagData) made(server *url.URL) plugins.Plugin {
-	return plugged[strings.ToLower(f.Kind)](plugins.Options{Server: server, Timeout: f.Timeout, Log: clog.Log, Strict: f.Strict})
+	return plugged[strings.ToLower(f.Kind)](plugins.Options{Server: server, Timeout: f.Timeout, Log: clog.Log, Strict: f.Strict, Open: tidy(f.Open), Close: tidy(f.Close)})
+}
+
+// tidy is rule names as typed, in lower case with the space around each and any empty one taken out.
+func tidy(names []string) []string {
+	var out []string
+	for _, name := range names {
+		if name = strings.ToLower(strings.TrimSpace(name)); name != "" {
+			out = append(out, name)
+		}
+	}
+
+	return out
+}
+
+// every is each rule the kind has, before any setting leaves one out.
+func (f *FlagData) every() []plugins.Rule {
+	return plugged[strings.ToLower(f.Kind)](plugins.Options{}).Rules()
+}
+
+// named checks the rules --open and --close name. A name the kind does not have is a mistake said now: it would otherwise leave open or closed
+// something other than what was meant. So is a name given to both, and a bypass given to --open, which could only be read as opening it to everyone.
+func (f *FlagData) named() error {
+	every := f.every()
+
+	var has []string
+	for _, r := range every {
+		if !slices.Contains(has, r.Name) {
+			has = append(has, r.Name)
+		}
+	}
+
+	for _, given := range []struct {
+		flag  string
+		names []string
+	}{{"open", tidy(f.Open)}, {"close", tidy(f.Close)}} {
+		for _, name := range given.names {
+			if !slices.Contains(has, name) {
+				return fmt.Errorf("--%s (%s) takes the name of a rule, and %s has no %q: it has %s", given.flag, envName(given.flag), strings.ToLower(f.Kind), name, strings.Join(has, ", "))
+			}
+		}
+	}
+
+	for _, name := range tidy(f.Open) {
+		if slices.Contains(tidy(f.Close), name) {
+			return fmt.Errorf("--open (%s) and --close (%s) both name %q: it can be one or the other", envName("open"), envName("close"), name)
+		}
+		if slices.ContainsFunc(every, func(r plugins.Rule) bool { return r.Name == name && r.Pass == plugins.Bypass }) {
+			return fmt.Errorf("--open (%s) cannot name %q: it is passed with no key only from a signed-in address, and that is not widened to everyone", envName("open"), name)
+		}
+	}
+
+	return nil
+}
+
+// closedThoughNeeded is the rules --close names that --strict would have kept, since an app asks for their paths with no key.
+func (f *FlagData) closedThoughNeeded() []string {
+	var out []string
+	for _, r := range f.every() {
+		if !r.Optional && slices.Contains(tidy(f.Close), r.Name) && !slices.Contains(out, r.Name) {
+			out = append(out, r.Name)
+		}
+	}
+
+	return out
 }
 
 // kind is the kind the settings name, pointed at the server they name. A setting left out or that cannot be right is a mistake said now, naming

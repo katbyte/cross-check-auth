@@ -27,6 +27,8 @@ type Options struct {
 	Base http.RoundTripper
 	// Strict leaves out the rules marked Optional, so only what no setup can do without is passed with no key.
 	Strict bool
+	// Open names optional rules that stay when strict, and Close names rules left out whatever else is set, so their paths need a key.
+	Open, Close []string
 }
 
 // Plugin is one kind of server.

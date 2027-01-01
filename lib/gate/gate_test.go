@@ -443,7 +443,7 @@ func TestAnAppInUseIsPassedWithoutItsKey(t *testing.T) {
 	want(t, "alice", s.ask(home, "POST", "/emby/Sessions/Playing/Progress", "X-Emby-Token", alice), http.StatusOK, "alice", gate.FromKey)
 
 	want(t, "a piece of the stream, from alice's address", s.ask(home, "GET", segment), http.StatusOK, "alice", gate.FromMemory)
-	for _, part := range []string{"msg=bypassed", `why="user ip"`, "listed=bypass", "key=nowhere", "user=alice", "user_from=memory", "client=" + home} {
+	for _, part := range []string{"msg=bypassed", `why="user ip"`, "listed=bypass", "rule=player", "key=nowhere", "user=alice", "user_from=memory", "client=" + home} {
 		if !strings.Contains(s.last(), part) {
 			t.Errorf("the log of a bypass lacks %s: %s", part, s.last())
 		}

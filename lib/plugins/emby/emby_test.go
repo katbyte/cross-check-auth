@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -469,11 +470,40 @@ func TestNothingElseIsListed(t *testing.T) {
 	}
 }
 
+// A rule is opened or closed by its name: opened, one --strict would close stays, and closed, one is left out whatever it is.
+func TestARuleIsOpenedOrClosedByName(t *testing.T) {
+	t.Parallel()
+
+	at := must(url.Parse("http://emby:8096"))
+	kind := emby.New(emby.Options{Server: at, Strict: true, Open: []string{"ping"}, Close: []string{"pictures", "before-sign-in"}})
+
+	for _, c := range []struct {
+		method, path string
+		listed       bool
+	}{
+		{"GET", "/emby/System/Ping", true},
+		{"POST", "/emby/Users/ForgotPassword", false},
+		{"GET", "/emby/Connect/Exchange", false},
+		{"POST", "/emby/Users/AuthenticateByName", true},
+		{"GET", "/web/index.html", true},
+		{"GET", "/emby/Videos/1/hls1/main/0.ts", true},
+		{"GET", "/emby/Items/1/Images/Primary", false},
+		{"GET", "/emby/Items/1/Images/Chapter/3", false},
+		{"GET", "/emby/System/Info/Public", false},
+		{"GET", "/emby/Branding/Css", false},
+	} {
+		if _, listed := kind.Rule(request(c.method, c.path)); listed != c.listed {
+			t.Errorf("%s %s: listed %v, want %v", c.method, c.path, listed, c.listed)
+		}
+	}
+}
+
 // No template is listed twice, each has a reason, and none is both open and not.
 func TestThePathsListIsSound(t *testing.T) {
 	t.Parallel()
 
-	seen := map[string]bool{}
+	name := regexp.MustCompile(`^[a-z]+(-[a-z]+)*$`)
+	seen, whys, names := map[string]bool{}, map[string]string{}, map[string]string{}
 	for _, p := range emby.New(emby.Options{}).Rules() {
 		at := strings.Join(p.Methods, ",") + " " + strings.ToLower(p.Path)
 		if seen[at] {
@@ -484,6 +514,18 @@ func TestThePathsListIsSound(t *testing.T) {
 		if p.Why == "" || !strings.HasSuffix(p.Why, ".") {
 			t.Errorf("%s has no reason that reads as a sentence: %q", at, p.Why)
 		}
+
+		// one name for each reason, written the way a setting takes it
+		if !name.MatchString(p.Name) {
+			t.Errorf("%s is named %q, want lower case words joined by dashes", at, p.Name)
+		}
+		if why, named := whys[p.Name]; named && why != p.Why {
+			t.Errorf("the name %q is given to two reasons", p.Name)
+		}
+		if other, said := names[p.Why]; said && other != p.Name {
+			t.Errorf("one reason goes by two names, %q and %q", other, p.Name)
+		}
+		whys[p.Name], names[p.Why] = p.Why, p.Name
 		if len(p.Methods) == 0 {
 			t.Errorf("%s is listed for every method: say which", at)
 		}

@@ -108,25 +108,48 @@ func TestPlain(t *testing.T) {
 	}
 }
 
-// Strict keeps only the rules no setup can do without, and leaves the list it was given alone.
+// Strict keeps only the rules no setup can do without, a name given as open keeps an optional one all the same, and a name given as closed
+// leaves a rule out whatever it is. The list given is left alone.
 func TestKept(t *testing.T) {
 	t.Parallel()
 
 	rules := []plugins.Rule{
-		{Path: "/sign-in", Pass: plugins.Open, Why: "needed"},
-		{Path: "/forgot", Pass: plugins.Open, Optional: true, Why: "optional"},
-		{Path: "/piece", Pass: plugins.Bypass, Why: "needed"},
+		{Path: "/sign-in", Pass: plugins.Open, Name: "sign-in"},
+		{Path: "/forgot", Pass: plugins.Open, Optional: true, Name: "forgot-password"},
+		{Path: "/forgot/pin", Pass: plugins.Open, Optional: true, Name: "forgot-password"},
+		{Path: "/ping", Pass: plugins.Open, Optional: true, Name: "ping"},
+		{Path: "/piece", Pass: plugins.Bypass, Name: "player"},
 	}
 
-	if got := plugins.Kept(rules, false); len(got) != 3 {
-		t.Errorf("not strict: %d rules kept, want all 3", len(got))
+	for name, c := range map[string]struct {
+		o    plugins.Options
+		want string
+	}{
+		"nothing set":                    {plugins.Options{}, "/sign-in /forgot /forgot/pin /ping /piece"},
+		"strict":                         {plugins.Options{Strict: true}, "/sign-in /piece"},
+		"strict, one opened":             {plugins.Options{Strict: true, Open: []string{"ping"}}, "/sign-in /ping /piece"},
+		"strict, a name of two paths":    {plugins.Options{Strict: true, Open: []string{"forgot-password"}}, "/sign-in /forgot /forgot/pin /piece"},
+		"opened with nothing to open":    {plugins.Options{Open: []string{"ping", "sign-in"}}, "/sign-in /forgot /forgot/pin /ping /piece"},
+		"one closed":                     {plugins.Options{Close: []string{"ping"}}, "/sign-in /forgot /forgot/pin /piece"},
+		"one no setup can do without":    {plugins.Options{Close: []string{"sign-in"}}, "/forgot /forgot/pin /ping /piece"},
+		"a bypass closed":                {plugins.Options{Close: []string{"player"}}, "/sign-in /forgot /forgot/pin /ping"},
+		"strict, one opened, one closed": {plugins.Options{Strict: true, Open: []string{"ping"}, Close: []string{"player"}}, "/sign-in /ping"},
+		"closed beats opened":            {plugins.Options{Strict: true, Open: []string{"ping"}, Close: []string{"ping"}}, "/sign-in /piece"},
+		"a name no rule has":             {plugins.Options{Strict: true, Open: []string{"pign"}, Close: []string{"nothing"}}, "/sign-in /piece"},
+		"a name is read as written":      {plugins.Options{Close: []string{"Ping", " ping"}}, "/sign-in /forgot /forgot/pin /ping /piece"},
+		"everything closed":              {plugins.Options{Close: []string{"sign-in", "forgot-password", "ping", "player"}}, ""},
+	} {
+		var got []string
+		for _, r := range plugins.Kept(rules, c.o) {
+			got = append(got, r.Path)
+		}
+
+		if strings.Join(got, " ") != c.want {
+			t.Errorf("%s: kept %q, want %q", name, strings.Join(got, " "), c.want)
+		}
 	}
 
-	got := plugins.Kept(rules, true)
-	if len(got) != 2 || got[0].Path != "/sign-in" || got[1].Path != "/piece" {
-		t.Errorf("strict kept %+v, want the two that are not optional", got)
-	}
-	if len(rules) != 3 || rules[1].Path != "/forgot" {
+	if len(rules) != 5 || rules[1].Path != "/forgot" || rules[4].Path != "/piece" {
 		t.Errorf("the list given was changed: %+v", rules)
 	}
 }

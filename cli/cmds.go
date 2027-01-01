@@ -61,7 +61,8 @@ Complete documentation is available at https://github.com/katbyte/cross-check-au
 		Long: `Lists, for the kind of server --kind names, the paths cross-check-auth passes with no key:
 those that carry none by their nature, such as signing in, and those an app asks for with no key
 while it is in use. Each comes with why. Every other path needs a key the server accepts.
-With --strict it lists what is passed then: the paths a setup can do without are left out.`,
+Each reason has a name, which --open and --close take. With --strict, --open or --close it lists
+what is passed then.`,
 		Args:          cobra.NoArgs,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -75,7 +76,7 @@ With --strict it lists what is passed then: the paths a setup can do without are
 				return err
 			}
 
-			_, err = fmt.Fprint(cmd.OutOrStdout(), listed(kind))
+			_, err = fmt.Fprint(cmd.OutOrStdout(), listed(kind, f.Strict))
 
 			return err
 		},
@@ -87,8 +88,8 @@ With --strict it lists what is passed then: the paths a setup can do without are
 }
 
 // listed is a kind's paths as the paths command prints them: those an app in use asks for bare, those that need no key, then those --strict
-// closes, each under its reason. A list with nothing in it is left out.
-func listed(kind plugins.Plugin) string {
+// closes, each under its rule's name and reason. A list with nothing in it is left out. Strict, the last list is what --open kept.
+func listed(kind plugins.Plugin, strict bool) string {
 	var out strings.Builder
 
 	// the methods are a column as wide as the longest of them
@@ -97,13 +98,18 @@ func listed(kind plugins.Plugin) string {
 		width = max(width, len(strings.Join(p.Methods, ", ")))
 	}
 
+	optional := "Paths a setup can do without. cross-check-auth passes these with no key unless --strict is set:"
+	if strict {
+		optional = "Paths a setup can do without. cross-check-auth passes these with no key, --strict or not, since --open names them:"
+	}
+
 	for _, part := range []struct {
 		title string
 		holds func(plugins.Rule) bool
 	}{
 		{"Paths an app asks for with no key while it is in use. cross-check-auth passes these without one only from an address a key was accepted from a little while before:", func(p plugins.Rule) bool { return p.Pass == plugins.Bypass }},
 		{"Paths that carry no key by their nature. cross-check-auth passes these without one:", func(p plugins.Rule) bool { return p.Pass == plugins.Open && !p.Optional }},
-		{"Paths a setup can do without. cross-check-auth passes these with no key unless --strict is set:", func(p plugins.Rule) bool { return p.Pass == plugins.Open && p.Optional }},
+		{optional, func(p plugins.Rule) bool { return p.Pass == plugins.Open && p.Optional }},
 	} {
 		if !slices.ContainsFunc(kind.Rules(), part.holds) {
 			continue
@@ -117,7 +123,7 @@ func listed(kind plugins.Plugin) string {
 			}
 			if p.Why != why {
 				why = p.Why
-				out.WriteString("\n  " + why + "\n")
+				out.WriteString("\n  " + p.Name + ": " + why + "\n")
 			}
 
 			methods := "any method"

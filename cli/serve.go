@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/katbyte/cross-check-auth/lib/gate"
@@ -70,6 +71,9 @@ is also an environment variable, CROSS_CHECK_AUTH_SERVER for --server.`,
 			clog.Log.Infof("answering on %s for the %s server at %s", ln.Addr(), options.Kind.Name(), f.Server)
 			if f.Watch {
 				clog.Log.Warn("watching only: every request is passed, and what would have been refused is logged")
+			}
+			if needed := f.closedThoughNeeded(); len(needed) > 0 {
+				clog.Log.Warnf("--close names %s: an app asks for those paths with no key, so expect it to stop working there", strings.Join(needed, ", "))
 			}
 			if f.PassWhenUnreachable {
 				clog.Log.Warn("a request is passed when the server cannot be asked about its key: --pass-when-unreachable")

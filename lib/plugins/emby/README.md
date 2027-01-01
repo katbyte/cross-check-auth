@@ -21,18 +21,20 @@ The subtitle paths above, and pictures handed out by an item's id, are discussed
 
 ## Paths passed from a signed-in address
 
+Each group of paths from here down is a rule, and its name is what `--open` and `--close` take.
+
 An app asks for these with no key while it is in use. They are passed without one only from an address a key was accepted from in the last ten minutes (`--bypass-for`), and logged as `bypassed`. From anywhere else they need a key.
 
-**An app's player asks for each piece of the stream it is playing with no key.**
+**An app's player asks for each piece of the stream it is playing with no key.** Rule `player`.
 
 - `/Videos/{Id}/hls1/{PlaylistId}/{SegmentId}.{SegmentContainer}` (GET, HEAD)
 
-**An app asks for a picture with no key.**
+**An app asks for a picture with no key.** Rule `pictures`.
 
 - `/Items/{Id}/Images/{Type}` (GET, HEAD)
 - `/Items/{Id}/Images/{Type}/{Index}` (GET, HEAD)
 
-**The web app asks for a plug-in's settings page with no key.**
+**The web app asks for a plug-in's settings page with no key.** Rule `plugin-page`.
 
 - `/web/ConfigurationPage` (GET, HEAD)
 
@@ -42,16 +44,16 @@ Emby sends a plug-in's settings page to anyone, which tells a stranger which plu
 
 Passed without one, and only when written plainly: any other spelling needs a key.
 
-**The web app's own files, which a browser loads before anyone has signed in.**
+**The web app's own files, which a browser loads before anyone has signed in.** Rule `web-app`.
 
 - `/` (GET, HEAD)
 - `/web/*` (GET, HEAD), but not `/web/ConfigurationPage` or `/web/ConfigurationPages`
 
-**The icon a browser asks for by itself, to show beside the page's name.**
+**The icon a browser asks for by itself, to show beside the page's name.** Rule `icon`.
 
 - `/favicon.ico` (GET, HEAD)
 
-**An app asks this before sign-in, to find the server and draw its sign-in screen.**
+**An app asks this before sign-in, to find the server and draw its sign-in screen.** Rule `before-sign-in`.
 
 - `/System/Info/Public` (GET, HEAD)
 - `/Users/Public` (GET, HEAD)
@@ -59,7 +61,7 @@ Passed without one, and only when written plainly: any other spelling needs a ke
 - `/Branding/Css` (GET, HEAD)
 - `/Branding/Css.css` (GET, HEAD)
 
-**Signing in: the caller has no key yet.**
+**Signing in: the caller has no key yet.** Rule `sign-in`.
 
 - `/Users/AuthenticateByName` (POST)
 
@@ -67,20 +69,20 @@ Passed without one, and only when written plainly: any other spelling needs a ke
 
 Passed with no key unless `--strict` is set. Turn it on if nobody outside uses these: each then needs a key, which its caller does not have.
 
-**Asking for a forgotten password: the caller has no key yet.**
+**Asking for a forgotten password: the caller has no key yet.** Rule `forgot-password`.
 
 - `/Users/ForgotPassword` (POST)
 - `/Users/ForgotPassword/Pin` (POST)
 
-**Signing in with Emby Connect: the key on it is Emby Connect's, not one of this server's.**
+**Signing in with Emby Connect: the key on it is Emby Connect's, not one of this server's.** Rule `connect`.
 
 - `/Connect/Exchange` (GET, HEAD)
 
-**Whether the server is there, as a monitor asks it.**
+**Whether the server is there, as a monitor asks it.** Rule `ping`.
 
 - `/System/Ping` (GET, HEAD)
 
-**A browser asks this before a request from another site's page, and never puts a key on it.**
+**A browser asks this before a request from another site's page, and never puts a key on it.** Rule `preflight`.
 
 - `/*` (OPTIONS)
 

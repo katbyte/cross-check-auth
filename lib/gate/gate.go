@@ -161,8 +161,10 @@ type decision struct {
 	status int
 	// bypassed is a pass given for the address alone: see plugins.Bypass
 	bypassed bool
-	// listed is how the request's path is listed: "open", "bypass", or "" for a path not on the kind's list
+	// listed is how the request's path is listed: "open", "bypass", or "" for a path not on the kind's list. rule is the name of the rule it
+	// comes under
 	listed string
+	rule   string
 	found  []string
 	user   string
 	from   string
@@ -211,7 +213,7 @@ func (g *Gate) decide(ctx context.Context, req *plugins.Request, client string) 
 	d := decision{found: keys.Found, status: http.StatusUnauthorized}
 
 	if rule, listed := g.o.Kind.Rule(req); listed {
-		d.listed = rule.Pass.String()
+		d.listed, d.rule = rule.Pass.String(), rule.Name
 
 		switch rule.Pass {
 		case plugins.Open:
@@ -429,6 +431,9 @@ func (g *Gate) write(req *plugins.Request, client, agent string, d decision) {
 	fields := logrus.Fields{"client": client, "method": req.Method, "path": cut(req.Path, maxPathLogged), "key": key, "why": d.why, "asked": d.asked}
 	if d.listed != "" {
 		fields["listed"] = d.listed
+	}
+	if d.rule != "" {
+		fields["rule"] = d.rule
 	}
 	if d.user != "" {
 		fields["user"], fields["user_from"] = d.user, d.from

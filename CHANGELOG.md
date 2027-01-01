@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0 (Unreleased)
+
+- **Audiobookshelf is supported.** `--kind audiobookshelf` checks a key with an Audiobookshelf server, its web app's cookie included.
+- **One rule can be opened or closed.** `--open` and `--close` take a rule's name, which `paths` and the log now show.
+
 ## 0.2.1
 
 - **The state file is logged.** A line when it is read and when it is written at the stop, with who is remembered and for how long.

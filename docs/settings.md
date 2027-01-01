@@ -26,9 +26,18 @@ Nearly every request is answered from memory, by a hash of the key. The key itse
 
 ## Strict
 
-Some paths are passed with no key because some setups need them: a second way to sign in such as Emby Connect or Quick Connect, asking for a forgotten password, a monitor's ping, and the question a browser asks for a web app hosted on another site.
+Some paths are passed with no key because some setups need them: a second way to sign in such as Emby Connect, Quick Connect or OpenID, asking for a forgotten password, a book shared by a link, a podcast feed, a monitor's ping, and the question a browser asks for a web app hosted on another site.
 
 `--strict` closes them, so each needs a key. Turn it on when people sign in with a name and password only. `cross-check-auth paths --kind emby` lists which paths those are, and with `--strict` what is still passed.
+
+## One rule at a time
+
+Every group of paths passed with no key is a rule with a name, which `paths` prints and the log gives as `rule=`. The same thing has the same name on every kind of server: `ping`, `sign-in`, `pictures`.
+
+- **`--open ping,share`** keeps those rules passed under `--strict`. It takes only rules `--strict` would close: one passed from a signed-in address stays that way and cannot be opened to everyone.
+- **`--close share,pictures`** makes those rules' paths need a key, whatever else is set. Closing a rule `--strict` keeps, such as `sign-in`, breaks the apps that rely on it, and the start of the log says so.
+
+A name the kind does not have stops the program at the start. Run with `--watch` first: the log's `rule=` shows which rules your apps use.
 
 ## A server that cannot be asked
 

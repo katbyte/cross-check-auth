@@ -30,6 +30,14 @@ func (p Pass) String() string {
 	}
 }
 
+// Reason is why a path is listed, and the name every path listed for it goes by.
+type Reason struct {
+	// Name is what --open and --close call it, and the log: lower case, its words joined by dashes.
+	Name string
+	// Why says so in a sentence.
+	Why string
+}
+
 // Rule is a path of the server the gate passes with no key, and why. Every other path needs a key the server accepts, so nothing else is listed.
 type Rule struct {
 	// Methods are the methods it is for: every method when empty.
@@ -45,17 +53,16 @@ type Rule struct {
 	// Optional is a rule a setup can do without: another way to sign in, a forgotten password, a monitor's question. A strict plug-in leaves it
 	// out, so its path needs a key.
 	Optional bool
-	// Why says so in a sentence.
-	Why string
+	// Reason is its name and why it is listed.
+	Reason
 }
 
-// Kept is the rules a plug-in goes by: all of them, or when strict only those no setup can do without.
-func Kept(rules []Rule, strict bool) []Rule {
-	if !strict {
-		return rules
-	}
-
-	return slices.DeleteFunc(slices.Clone(rules), func(r Rule) bool { return r.Optional })
+// Kept is the rules a plug-in goes by: all of them, less any closed by name and, when strict, the optional ones not opened by name. The list it
+// was given is left alone.
+func Kept(rules []Rule, o Options) []Rule {
+	return slices.DeleteFunc(slices.Clone(rules), func(r Rule) bool {
+		return slices.Contains(o.Close, r.Name) || (o.Strict && r.Optional && !slices.Contains(o.Open, r.Name))
+	})
 }
 
 // Table finds the rule a request comes under.

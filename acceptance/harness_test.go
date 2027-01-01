@@ -45,17 +45,34 @@ type served struct {
 	api string
 	// param is the name a key goes under in an address, and header where it goes as a header: its name, and what goes around the key
 	param, header, before, after string
-	// signIn is the header an app says who it is in, and scheme how that header starts
+	// anyCase is whether the server reads that name in any case
+	anyCase bool
+	// signIn is the header an app says who it is in, and scheme how that header starts, for a kind whose apps say so
 	signIn, scheme string
-	// bypass is a path an app in use asks for with no key, for a kind that lists one
-	bypass string
+	// cookie is the name the web app keeps its key under in a cookie, for a kind whose web app does
+	cookie string
+	// list is a path of the API that needs a key. named is an address that answers a key with the name of what the server holds, and thing that name
+	list, named, thing string
+	// cheap is a path of the API that needs a key and is quick to answer
+	cheap string
+	// page is a page of the web app and file one of its files, which no other test asks for. Both need no key
+	page, file string
+	// public is what an app asks before sign-in to learn about the server
+	public string
+	// bypass is what an app in use asks for with no key: a method and an address, then a header's name and value for one that takes a header
+	bypass [][4]string
 	// optional is what a setup can do without, which --strict closes: a method and a path, one for each reason the kind gives
 	optional [][2]string
+	// ping is the paths of the rule named ping, which is among those
+	ping []string
+	// spellings is how many ways of writing an unchecked path the server has to be seen to read as the same place
+	spellings int
 }
 
 var kindsServed = map[string]served{
-	"emby":     {api: "/emby", param: "api_key", header: "X-Emby-Token", signIn: "X-Emby-Authorization", scheme: "Emby", bypass: "/emby/videos/1/hls1/main/0.ts", optional: [][2]string{{"POST", "/emby/Users/ForgotPassword"}, {"GET", "/emby/Connect/Exchange"}, {"GET", "/emby/System/Ping"}, {"OPTIONS", "/emby/Items"}}},                             //nolint:gosec // G101: where a key goes, not a key
-	"jellyfin": {param: "ApiKey", header: "Authorization", before: `MediaBrowser Token="`, after: `"`, signIn: "Authorization", scheme: "MediaBrowser", bypass: "/web/ConfigurationPage", optional: [][2]string{{"POST", "/Users/ForgotPassword"}, {"GET", "/QuickConnect/Connect"}, {"GET", "/System/Ping"}, {"GET", "/health"}, {"OPTIONS", "/Items"}}}, //nolint:gosec // G101: where a key goes, not a key
+	"emby":           {api: "/emby", param: "api_key", anyCase: true, header: "X-Emby-Token", signIn: "X-Emby-Authorization", scheme: "Emby", list: "/emby/Items", named: "/emby/Items?Recursive=true&IncludeItemTypes=Movie", thing: "Alien", cheap: "/emby/Items/Counts", page: "/web/index.html", file: "/web/manifest.json", public: "/emby/system/info/public", bypass: [][4]string{{"GET", "/emby/videos/1/hls1/main/0.ts"}}, optional: [][2]string{{"POST", "/emby/Users/ForgotPassword"}, {"GET", "/emby/Connect/Exchange"}, {"GET", "/emby/System/Ping"}, {"OPTIONS", "/emby/Items"}}, ping: []string{"/emby/System/Ping"}, spellings: 5},
+	"jellyfin":       {param: "ApiKey", anyCase: true, header: "Authorization", before: `MediaBrowser Token="`, after: `"`, signIn: "Authorization", scheme: "MediaBrowser", list: "/Items", named: "/Items?Recursive=true&IncludeItemTypes=Movie", thing: "Alien", cheap: "/Items/Counts", page: "/web/index.html", file: "/web/manifest.json", public: "/system/info/public", bypass: [][4]string{{"GET", "/web/ConfigurationPage"}}, optional: [][2]string{{"POST", "/Users/ForgotPassword"}, {"GET", "/QuickConnect/Connect"}, {"GET", "/System/Ping"}, {"GET", "/health"}, {"OPTIONS", "/Items"}}, ping: []string{"/System/Ping", "/health"}, spellings: 5},
+	"audiobookshelf": {param: "token", header: "Authorization", before: "Bearer ", cookie: "access_token", list: "/api/libraries", named: "/api/libraries", thing: "Books", cheap: "/api/me", page: "/audiobookshelf/login", file: "/audiobookshelf/manifest.webmanifest", public: "/status", bypass: [][4]string{{"GET", "/api/items/none/cover"}, {"GET", "/api/authors/none/image"}, {"GET", "/public/session/none/track/1"}, {"GET", "/hls/none/output-0.ts"}, {"GET", "/audiobookshelf/socket.io/?EIO=4&transport=polling"}, {"POST", "/logout"}, {"POST", "/audiobookshelf/internal-api/logout"}, {"POST", "/audiobookshelf/library", "Next-Action", "none"}}, optional: [][2]string{{"GET", "/auth/openid"}, {"GET", "/audiobookshelf/share/none"}, {"GET", "/public/share/none"}, {"GET", "/feed/none"}, {"GET", "/ping"}, {"GET", "/healthcheck"}, {"OPTIONS", "/api/libraries"}}, ping: []string{"/ping", "/healthcheck"}, spellings: 3},
 }
 
 // as is how the server under test is asked.
@@ -64,7 +81,7 @@ func as(t *testing.T) served {
 
 	of, known := kindsServed[kind]
 	if !known {
-		t.Fatalf("CROSS_CHECK_AUTH_TEST_KIND is %q: the suite knows emby and jellyfin", kind)
+		t.Fatalf("CROSS_CHECK_AUTH_TEST_KIND is %q: the suite knows emby, jellyfin and audiobookshelf", kind)
 	}
 
 	return of
@@ -77,7 +94,16 @@ func (s served) withKey(key string) []string {
 
 // inAddress is an address with a key in it, where the server reads one.
 func (s served) inAddress(address, key string) string {
-	return address + "?" + s.param + "=" + key
+	return with(address, s.param+"="+key)
+}
+
+// with is an address with one more parameter on it.
+func with(address, param string) string {
+	if strings.Contains(address, "?") {
+		return address + "&" + param
+	}
+
+	return address + "?" + param
 }
 
 // live skips a test when no server is named.
@@ -268,26 +294,43 @@ func identity(t *testing.T, device string) string {
 func signIn(t *testing.T, base, user, device string) string {
 	t.Helper()
 
-	body, err := json.Marshal(map[string]string{"Username": user, "Pw": password})
+	// Audiobookshelf asks for a name and a password and nothing of the device, and answers an app that says it wants its keys in the answer
+	path, said, headers := as(t).api+"/Users/AuthenticateByName", map[string]string{"Username": user, "Pw": password}, []string{as(t).signIn, identity(t, device)}
+	if kind == "audiobookshelf" {
+		path, said, headers = "/login", map[string]string{"username": user, "password": password}, []string{"X-Return-Tokens", "true"}
+	}
+
+	body, err := json.Marshal(said)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	got, err := request(t, base, http.MethodPost, as(t).api+"/Users/AuthenticateByName", string(body), as(t).signIn, identity(t, device))
+	got, err := request(t, base, http.MethodPost, path, string(body), headers...)
 	if err != nil || got.status != http.StatusOK {
 		t.Fatalf("signing %s in at %s: %d %s (%v)", user, base, got.status, got.body, err)
 	}
 
-	var signed struct{ AccessToken string }
-	if err := json.Unmarshal([]byte(got.body), &signed); err != nil || signed.AccessToken == "" {
+	var signed struct {
+		AccessToken string
+		User        struct {
+			AccessToken string `json:"accessToken"`
+		} `json:"user"`
+	}
+	if err := json.Unmarshal([]byte(got.body), &signed); err != nil || signed.AccessToken+signed.User.AccessToken == "" {
 		t.Fatalf("signing %s in at %s gave no key: %v", user, base, err)
 	}
 
-	keys.mu.Lock()
-	keys.seen = append(keys.seen, signed.AccessToken)
-	keys.mu.Unlock()
+	return seen(signed.AccessToken + signed.User.AccessToken)
+}
 
-	return signed.AccessToken
+// seen notes a key the suite was given, to look for in what the program logs, and gives it back.
+func seen(key string) string {
+	keys.mu.Lock()
+	defer keys.mu.Unlock()
+
+	keys.seen = append(keys.seen, key)
+
+	return key
 }
 
 // asAdmin asks the server itself, not through the proxy, with the administrator's key, and reads its answer into into.
@@ -339,19 +382,14 @@ func film(t *testing.T) (id, source string, subtitle int) {
 // subtitleText is a line of the subtitle .scripts/testenv.sh lays out, to tell the subtitle itself from any other answer.
 const subtitleText = "In space no one can hear you scream."
 
-// subtitlePath is the address of the film's subtitle, as an app asks for it.
-func subtitlePath(t *testing.T) string {
-	t.Helper()
-
-	id, source, subtitle := film(t)
-
-	return "/Videos/" + id + "/" + source + "/Subtitles/" + strconv.Itoa(subtitle) + "/Stream.srt"
-}
-
 // unchecked is the addresses the server under test answers without checking the key, for the one film it holds: one for each path its
 // plug-in's README names that can be asked for without a tuner.
 func unchecked(t *testing.T) []string {
 	t.Helper()
+
+	if kind == "audiobookshelf" {
+		return playing(t)
+	}
 
 	id, source, subtitle := film(t)
 	index := strconv.Itoa(subtitle)
@@ -373,6 +411,82 @@ func unchecked(t *testing.T) []string {
 		"/Items/" + id + "/" + source + "/Subtitles/" + index + "/Stream.srt",
 		"/Items/" + id + "/" + source + "/Subtitles/" + index + "/0/Stream.srt",
 	}
+}
+
+// book is the one audiobook the Audiobookshelf under test holds: its id.
+func book(t *testing.T) string {
+	t.Helper()
+
+	var libraries struct {
+		Libraries []struct {
+			ID string `json:"id"`
+		} `json:"libraries"`
+	}
+	asAdmin(t, "/api/libraries", &libraries)
+
+	if len(libraries.Libraries) != 1 {
+		t.Fatalf("the server holds %d libraries, want the one .scripts/testenv.sh makes", len(libraries.Libraries))
+	}
+
+	var items struct {
+		Results []struct {
+			ID string `json:"id"`
+		} `json:"results"`
+	}
+	asAdmin(t, "/api/libraries/"+libraries.Libraries[0].ID+"/items", &items)
+
+	if len(items.Results) != 1 {
+		t.Fatalf("the server holds %d books, want the one .scripts/testenv.sh lays out", len(items.Results))
+	}
+
+	return items.Results[0].ID
+}
+
+// started is the addresses playing gave the first time, since each time it asks the server starts two more sessions.
+var started []string
+
+// playing is the addresses Audiobookshelf answers without checking the key: the book's cover, and the book itself while someone is playing it,
+// whole and cut into pieces. The administrator starts playing it both ways, asked of the server itself.
+func playing(t *testing.T) []string {
+	t.Helper()
+
+	if started != nil {
+		return started
+	}
+
+	id := book(t)
+
+	play := func(how string) string {
+		got, err := request(t, server, http.MethodPost, "/api/items/"+id+"/play", `{"deviceInfo":{"clientName":"cross-check-auth acceptance"},"mediaPlayer":"html5",`+how+`}`, as(t).withKey(adminKey)...)
+		if err != nil || got.status != http.StatusOK {
+			t.Fatalf("starting to play the book: %d %s (%v)", got.status, got.body, err)
+		}
+
+		var session struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal([]byte(got.body), &session); err != nil || session.ID == "" {
+			t.Fatalf("starting to play the book gave no session: %v", err)
+		}
+
+		return session.ID
+	}
+
+	whole, pieces := "/public/session/"+play(`"supportedMimeTypes":["audio/mpeg"],"forceDirectPlay":true`)+"/track/1", "/hls/"+play(`"supportedMimeTypes":[],"forceTranscode":true`)+"/output-0.ts"
+
+	// the first piece takes the server a moment to cut
+	for range 100 {
+		if got, err := request(t, server, http.MethodGet, pieces, ""); err == nil && got.status == http.StatusOK {
+			started = []string{"/api/items/" + id + "/cover", pieces, whole}
+
+			return started
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	t.Fatal("the server did not cut the book into pieces in ten seconds")
+
+	return nil
 }
 
 // handedOver reports whether an answer is the thing asked for: the subtitle's own words for a subtitle, and for the film or its sound an answer

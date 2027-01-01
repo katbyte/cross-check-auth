@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 #
-# Bring up a throwaway Emby or Jellyfin in Docker with one film that has a
-# subtitle beside it, complete its setup wizard, mint an API key, make an
-# ordinary account, put a Traefik in front of it that asks cross-check-auth
-# about every request, and print the environment the live tests need.
+# Bring up a throwaway Emby, Jellyfin or Audiobookshelf in Docker with one
+# film that has a subtitle beside it, or one audiobook with a cover, complete
+# its setup, mint an API key, make an ordinary account, put a Traefik in front
+# of it that asks cross-check-auth about every request, and print the
+# environment the live tests need.
 #
 #   eval "$(CROSS_CHECK_AUTH_TEST_KIND=emby .scripts/testenv.sh up)"   # start, export CROSS_CHECK_AUTH_TEST_*
 #   CROSS_CHECK_AUTH_TEST_KIND=emby .scripts/testenv.sh down            # stop and remove everything
 #
-# CROSS_CHECK_AUTH_TEST_KIND is emby or jellyfin; the two can be up at once.
+# CROSS_CHECK_AUTH_TEST_KIND is emby, jellyfin or audiobookshelf; all three can
+# be up at once.
 #
 # cross-check-auth itself is not started here: the tests run it on this machine,
 # with the settings each needs, at the address Traefik is told to ask.
@@ -31,8 +33,13 @@ case "$KIND" in
     PORT="${CROSS_CHECK_AUTH_TEST_PORT:-19397}"
     INSIDE_PORT=8096
     ;;
+  audiobookshelf)
+    IMAGE="${CROSS_CHECK_AUTH_TEST_IMAGE:-ghcr.io/advplyr/audiobookshelf:latest}"
+    PORT="${CROSS_CHECK_AUTH_TEST_PORT:-19497}"
+    INSIDE_PORT=80
+    ;;
   *)
-    echo "CROSS_CHECK_AUTH_TEST_KIND=$KIND: want emby or jellyfin" >&2
+    echo "CROSS_CHECK_AUTH_TEST_KIND=$KIND: want emby, jellyfin or audiobookshelf" >&2
     exit 1
     ;;
 esac
@@ -53,6 +60,8 @@ PASSWORD="cross-check-auth-test"
 # a second, ordinary account: the viewer whose key the tests check
 VIEWER="alice"
 FILM="Alien (1979)"
+AUTHOR="Mary Shelley"
+BOOK="Frankenstein"
 URL="http://127.0.0.1:${PORT}"
 PROXY_URL="http://127.0.0.1:${PROXY_PORT}"
 
@@ -87,11 +96,17 @@ wipe_data() {
   rm -rf "${DATA}" 2>/dev/null || true
 }
 
-# fixtures lays out one film: two seconds of a test pattern, and a subtitle
-# file beside it for the server to offer.
+# fixtures lays out what the server will hold: for Audiobookshelf one
+# audiobook, and for the others one film.
 fixtures() {
   log "generating fixtures under ${DATA}"
   wipe_data
+  if [ "$KIND" = "audiobookshelf" ]; then book_fixtures; else film_fixtures; fi
+}
+
+# film_fixtures lays out one film: two seconds of a test pattern, and a
+# subtitle file beside it for the server to offer.
+film_fixtures() {
   mkdir -p "${DATA}/media/films/${FILM}" "${DATA}/config"
   # a file inside the film's own, as a film carries its subtitle fonts, and a poster beside it: both are things a server hands out
   printf 'a file carried inside the film\n' > "${DATA}/attachment.txt"
@@ -100,12 +115,27 @@ fixtures() {
   printf '1\n00:00:00,000 --> 00:00:01,500\nIn space no one can hear you scream.\n' > "${DATA}/media/films/${FILM}/${FILM}.en.srt"
 }
 
+# book_fixtures lays out one audiobook: twenty seconds of a tone, long enough
+# to be cut into pieces when it is streamed, and a cover beside it.
+book_fixtures() {
+  mkdir -p "${DATA}/media/${AUTHOR}/${BOOK}" "${DATA}/config" "${DATA}/metadata"
+  ffmpeg -nostdin -loglevel error -y -f lavfi -i "sine=frequency=440:sample_rate=44100" -t 20 -c:a libmp3lame -b:a 64k -metadata "title=${BOOK}" -metadata "album=${BOOK}" -metadata "artist=${AUTHOR}" "${DATA}/media/${AUTHOR}/${BOOK}/${BOOK}.mp3"
+  ffmpeg -nostdin -loglevel error -y -f lavfi -i "testsrc2=s=600x600" -frames:v 1 "${DATA}/media/${AUTHOR}/${BOOK}/cover.jpg"
+}
+
 # pull_image IMAGE fetches an image when this machine does not have it: from
 # Google's mirror of Docker Hub, and from Docker Hub itself when the mirror
-# does not give it, since Docker Hub limits how much an address pulls.
+# does not give it, since Docker Hub limits how much an address pulls. An
+# image that names another registry, as Audiobookshelf's does, comes from there.
 pull_image() {
   local image=$1 mirrored="mirror.gcr.io/$1"
   docker image inspect "$image" >/dev/null 2>&1 && return 0
+  case "${image%%/*}" in
+    *.*)
+      docker pull -q "$image" >/dev/null || { echo "could not pull ${image}" >&2; exit 1; }
+      return 0
+      ;;
+  esac
   # an official image, one with no owner in its name, is under library/ there
   case "$image" in */*) ;; *) mirrored="mirror.gcr.io/library/${image}" ;; esac
   if docker pull -q "$mirrored" >/dev/null 2>&1; then
@@ -213,23 +243,31 @@ logs() {
   done
 }
 
-up() {
-  command -v ffmpeg >/dev/null || { echo "ffmpeg is required to generate fixtures" >&2; exit 1; }
-  command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
-  command -v docker >/dev/null || { echo "docker is required" >&2; exit 1; }
-
-  down >/dev/null 2>&1 || true
-  fixtures
-  pull_image "$IMAGE"
-  docker network create "$NETWORK" >/dev/null
-
+# start runs the server's container. It is given a proxy nothing listens on,
+# and NO_PROXY carries the container's own name: Emby pings itself over HTTP
+# on startup, and that has no business going to a proxy that is not there.
+start() {
   log "starting ${IMAGE} as ${NAME} on ${PORT}"
-  local mounts=(-v "${DATA}/media:/media" -v "${DATA}/config:/config")
-  [ "$KIND" = "jellyfin" ] && mounts+=(-v "${DATA}/cache:/cache")
-  # NO_PROXY carries the container's own name: Emby pings itself over HTTP
-  # on startup, and that has no business going to a proxy that is not there
-  docker run -d --name "$NAME" --network "$NETWORK" -p "127.0.0.1:${PORT}:${INSIDE_PORT}" --hostname "$NAME" -e "HTTP_PROXY=http://127.0.0.1:9" -e "HTTPS_PROXY=http://127.0.0.1:9" -e "http_proxy=http://127.0.0.1:9" -e "https_proxy=http://127.0.0.1:9" -e "NO_PROXY=localhost,127.0.0.1,${NAME}" "${mounts[@]}" "$IMAGE" >/dev/null
+  local settings=(-v "${DATA}/config:/config")
+  case "$KIND" in
+    jellyfin) settings+=(-v "${DATA}/media:/media" -v "${DATA}/cache:/cache") ;;
+    emby) settings+=(-v "${DATA}/media:/media") ;;
+    audiobookshelf)
+      # the suite signs in more often in ten minutes than Audiobookshelf allows an address, so its limit on that is off
+      settings+=(-v "${DATA}/media:/audiobooks" -v "${DATA}/metadata:/metadata" -e "RATE_LIMIT_AUTH_MAX=0")
+      # how many seconds a key from signing in lasts, for watching an app renew one without waiting an hour
+      [ -n "${CROSS_CHECK_AUTH_TEST_KEY_LASTS:-}" ] && settings+=(-e "ACCESS_TOKEN_EXPIRY=${CROSS_CHECK_AUTH_TEST_KEY_LASTS}")
+      ;;
+  esac
+  docker run -d --name "$NAME" --network "$NETWORK" -p "127.0.0.1:${PORT}:${INSIDE_PORT}" --hostname "$NAME" -e "HTTP_PROXY=http://127.0.0.1:9" -e "HTTPS_PROXY=http://127.0.0.1:9" -e "http_proxy=http://127.0.0.1:9" -e "https_proxy=http://127.0.0.1:9" -e "NO_PROXY=localhost,127.0.0.1,${NAME}" "${settings[@]}" "$IMAGE" >/dev/null
+}
 
+# KEY is an administrator's API key, which each kind's setup leaves here.
+KEY=""
+
+# setup_films takes an Emby or a Jellyfin from its first start to one film, an
+# administrator with an API key and a viewer.
+setup_films() {
   wait_for "the server to answer /Startup/User" 90 "curl -fsS ${URL}/Startup/User"
 
   # the first-run wizard, the way the web client drives it. Emby creates the
@@ -275,12 +313,83 @@ up() {
   done
   [ "$(film_count "$key" || true)" = 1 ] || { echo "timed out waiting for the film to be scanned" >&2; logs; exit 1; }
 
+  KEY="$key"
+}
+
+# abs METHOD PATH [BODY] [TOKEN] - curl against the test Audiobookshelf,
+# failing loudly.
+abs() {
+  local method=$1 path=$2 body=${3:-} token=${4:-}
+  local args=(-fsS -X "$method" "${URL}${path}" -H 'Content-Type: application/json')
+  [ -n "$token" ] && args+=(-H "Authorization: Bearer ${token}")
+  [ -n "$body" ] && args+=(-d "$body")
+  curl "${args[@]}"
+}
+
+# book_count TOKEN LIBRARY - how many books the server has found
+book_count() {
+  abs GET "/api/libraries/$2/items?limit=1" '' "$1" | jq -r .total
+}
+
+# setup_audiobookshelf takes an Audiobookshelf from its first start to one
+# audiobook, an administrator with an API key and a viewer.
+setup_audiobookshelf() {
+  wait_for "the server to answer /status" 90 "curl -fsS ${URL}/status"
+
+  log "making the first user"
+  retry 15 abs POST /init "$(jq -n --arg u "$ADMIN" --arg p "$PASSWORD" '{newRoot: {username: $u, password: $p}}')" >/dev/null
+
+  log "logging in"
+  local login access admin key
+  login=$(abs POST /login "$(jq -n --arg u "$ADMIN" --arg p "$PASSWORD" '{username: $u, password: $p}')")
+  access=$(echo "$login" | jq -r '.user.accessToken')
+  admin=$(echo "$login" | jq -r '.user.id')
+  [ -n "$access" ] && [ "$access" != "null" ] || { echo "no accessToken in the login response" >&2; exit 1; }
+
+  log "creating an API key"
+  key=$(abs POST /api/api-keys "$(jq -n --arg id "$admin" '{name: "cross-check-auth-test", userId: $id, isActive: true}')" "$access" | jq -r '.apiKey.apiKey')
+  [ -n "$key" ] && [ "$key" != "null" ] || { echo "no API key in the response" >&2; exit 1; }
+
+  log "creating user ${VIEWER}"
+  local viewer
+  viewer=$(abs POST /api/users "$(jq -n --arg u "$VIEWER" --arg p "$PASSWORD" '{username: $u, password: $p, type: "user", isActive: true}')" "$key" | jq -r '.user.id')
+  [ -n "$viewer" ] && [ "$viewer" != "null" ] || { echo "could not create ${VIEWER}" >&2; exit 1; }
+
+  log "adding the books library"
+  local library
+  library=$(abs POST /api/libraries '{"name":"Books","mediaType":"book","folders":[{"fullPath":"/audiobooks"}]}' "$key" | jq -r '.id')
+  [ -n "$library" ] && [ "$library" != "null" ] || { echo "could not create the library" >&2; exit 1; }
+
+  log "waiting for the book to be scanned"
+  for try in $(seq 60); do
+    [ "$(book_count "$key" "$library" || true)" = 1 ] && break
+    [ $((try % 5)) -eq 1 ] && { abs POST "/api/libraries/${library}/scan" "" "$key" >/dev/null || true; }
+    sleep 2
+  done
+  [ "$(book_count "$key" "$library" || true)" = 1 ] || { echo "timed out waiting for the book to be scanned" >&2; logs; exit 1; }
+
+  KEY="$key"
+}
+
+up() {
+  command -v ffmpeg >/dev/null || { echo "ffmpeg is required to generate fixtures" >&2; exit 1; }
+  command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
+  command -v docker >/dev/null || { echo "docker is required" >&2; exit 1; }
+
+  down >/dev/null 2>&1 || true
+  fixtures
+  pull_image "$IMAGE"
+  docker network create "$NETWORK" >/dev/null
+
+  start
+  if [ "$KIND" = "audiobookshelf" ]; then setup_audiobookshelf; else setup_films; fi
+
   proxy
 
   # consumed with eval "$(.scripts/testenv.sh up)"
   echo "export CROSS_CHECK_AUTH_TEST_KIND='${KIND}'"
   echo "export CROSS_CHECK_AUTH_TEST_SERVER='${URL}'"
-  echo "export CROSS_CHECK_AUTH_TEST_TOKEN='${key}'"
+  echo "export CROSS_CHECK_AUTH_TEST_TOKEN='${KEY}'"
   echo "export CROSS_CHECK_AUTH_TEST_ADMIN='${ADMIN}'"
   echo "export CROSS_CHECK_AUTH_TEST_VIEWER='${VIEWER}'"
   echo "export CROSS_CHECK_AUTH_TEST_PASSWORD='${PASSWORD}'"
@@ -304,5 +413,5 @@ case "${1:-up}" in
   down) down ;;
   logs) logs ;;           # what the server wrote about itself, for a failing run
   image) echo "$IMAGE" ;; # the image this kind runs, for a docker pull
-  *) echo "usage: CROSS_CHECK_AUTH_TEST_KIND=emby|jellyfin $0 [up|down|logs|image]" >&2; exit 1 ;;
+  *) echo "usage: CROSS_CHECK_AUTH_TEST_KIND=emby|jellyfin|audiobookshelf $0 [up|down|logs|image]" >&2; exit 1 ;;
 esac

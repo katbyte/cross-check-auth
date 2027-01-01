@@ -6,8 +6,7 @@ Each folder here is one kind of server. It holds everything cross-check-auth kno
 |---|---|---|
 | [Emby](emby) | `emby` | subtitles |
 | [Jellyfin](jellyfin) | `jellyfin` | films, audio, subtitles, live TV |
-
-Audiobookshelf is next.
+| [Audiobookshelf](audiobookshelf) | `audiobookshelf` | covers, the book being played |
 
 ## What a plug-in holds
 
@@ -15,6 +14,7 @@ Audiobookshelf is next.
 - the path of the server a key is tried on
 - the paths an app asks for with no key while it is in use, passed only from an address that just sent one
 - the paths that carry no key by their nature, such as signing in
+- a name for each reason a path is listed, which `--open` and `--close` take: use the name another plug-in gives the same thing
 - a stand-in server for the tests, which judges keys the way the real one was measured to
 
 ## Adding one
