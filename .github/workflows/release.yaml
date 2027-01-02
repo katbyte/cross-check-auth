@@ -18,6 +18,15 @@ jobs:
     outputs:
       hashes: ${{ steps.hashes.outputs.hashes }}
     steps:
+      # a release is only made from a tag signed with a key GitHub knows: a plain or unsigned tag stops here, before anything is built or published
+      - name: refuse a tag that is not signed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          object=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --jq '.object | select(.type == "tag") | .sha')
+          [ -n "$object" ] || { echo "::error::${TAG} is a plain tag, which cannot carry a signature: make it with git tag -s"; exit 1; }
+          [ "$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${object}" --jq '.verification.verified')" = "true" ] || { echo "::error::${TAG} is not signed with a key GitHub knows: make it with git tag -s"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # goreleaser derives the changelog and version from tag history

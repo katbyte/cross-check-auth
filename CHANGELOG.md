@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2 (Unreleased)
+
+- **A release needs a signed tag.** One made without `git tag -s` stops before anything is built.
+
 ## 0.4.1 (2027-01-01)
 
 - **Releases are signed and attested.** `gh attestation verify` checks an image or a downloaded file came from this repository.
