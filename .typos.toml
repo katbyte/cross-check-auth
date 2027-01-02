@@ -26,3 +26,5 @@ locale = "en"
 # linter names
 decorder = "decorder"
 importas = "importas"
+# the attestation file the release workflow uploads
+intoto = "intoto"

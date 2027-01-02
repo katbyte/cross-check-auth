@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1 (Unreleased)
+
+- **Releases are signed and attested.** `gh attestation verify` checks an image or a downloaded file came from this repository.
+
 ## 0.4.0 (2027-01-01)
 
 - **A player gets only the film its address asked to play.** Emby's stream pieces and subtitles no longer pass for every item.

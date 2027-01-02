@@ -35,6 +35,13 @@ docker pull ghcr.io/katbyte/cross-check-auth:latest
 
 Or build it from source with `go install github.com/katbyte/cross-check-auth@latest`.
 
+Releases after 0.4.0 are signed and attested by the workflow that built them. To check an image or a downloaded file came from this repository:
+
+```bash
+gh attestation verify oci://ghcr.io/katbyte/cross-check-auth:latest --repo katbyte/cross-check-auth
+gh attestation verify cross-check-auth_linux_amd64.tar.gz --repo katbyte/cross-check-auth
+```
+
 ## Quick start
 
 1. Run it beside the proxy, watching only. [`docker-compose.yml`](docker-compose.yml) does this:
