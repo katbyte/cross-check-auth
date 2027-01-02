@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.1 (Unreleased)
+## 0.4.1 (2027-01-01)
 
 - **Releases are signed and attested.** `gh attestation verify` checks an image or a downloaded file came from this repository.
 

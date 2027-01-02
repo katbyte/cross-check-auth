@@ -64,23 +64,21 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: ./dist/checksums.txt # attest every artifact goreleaser published
-      # the image is signed and attested by its digest, which covers every tag and both platforms. the
-      # digest is read back from the registry, and a step stops here if that gives anything else
-      - name: find the digest of the image goreleaser pushed
+      # goreleaser built and pushed the image, so its digest is read back from the registry: the one the tag names, which covers both platforms
+      - name: find the image's digest
         id: image
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          digest=$(docker buildx imagetools inspect "ghcr.io/katbyte/cross-check-auth:$TAG" --format '{{json .Manifest}}' | jq -r .digest)
-          case "$digest" in sha256:*) ;; *) echo "no digest for the image tagged $TAG: $digest"; exit 1 ;; esac
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-      - name: sign the image
+          digest=$(docker buildx imagetools inspect "ghcr.io/${GITHUB_REPOSITORY}:${TAG}" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          case "$digest" in sha256:*) echo "digest=$digest" >> "$GITHUB_OUTPUT" ;; *) echo "no digest for ghcr.io/${GITHUB_REPOSITORY}:${TAG}: $digest"; exit 1 ;; esac
+      - name: sign the image digest
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
-        run: cosign sign --yes "ghcr.io/katbyte/cross-check-auth@$DIGEST"
+        run: cosign sign --yes "ghcr.io/${GITHUB_REPOSITORY}@${DIGEST}"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: ghcr.io/katbyte/cross-check-auth
+          subject-name: ghcr.io/${{ github.repository }}
           subject-digest: ${{ steps.image.outputs.digest }}
           push-to-registry: true
 
@@ -91,7 +89,7 @@ jobs:
       id-token: write # sign the provenance
       contents: write # upload multiple.intoto.jsonl to the release
     # the slsa builder must be referenced by tag, not commit hash; it verifies its own ref at runtime
-    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0  # zizmor: ignore[unpinned-uses]
     with:
       base64-subjects: ${{ needs.goreleaser.outputs.hashes }}
       upload-assets: true
