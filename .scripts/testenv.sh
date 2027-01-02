@@ -180,6 +180,8 @@ http:
     cross-check-auth:
       forwardAuth:
         address: "http://host.docker.internal:${GATE_PORT}/"
+        trustForwardHeader: false
+        maxResponseBodySize: 4096
         authResponseHeaders:
           - X-Cross-Check-Auth-User
           - X-Cross-Check-Auth-User-From

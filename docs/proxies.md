@@ -19,6 +19,8 @@ http:
     cross-check-auth:
       forwardAuth:
         address: "http://cross-check-auth:8099/"
+        trustForwardHeader: false
+        maxResponseBodySize: 4096
         authResponseHeaders:
           - X-Cross-Check-Auth-User
           - X-Cross-Check-Auth-User-From
@@ -28,6 +30,8 @@ http:
         servers:
           - url: "http://emby:8096"
 ```
+
+`trustForwardHeader: false` has Traefik say where a request came from itself, taking nothing the request claims. `maxResponseBodySize` caps the answer Traefik will read; cross-check-auth's are under a hundred bytes. It needs Traefik 3.6.9 or later: leave it out on an older one. With another proxy in front of Traefik, set `trustForwardHeader: true` and name that proxy in the entry point's `forwardedHeaders.trustedIPs`.
 
 `authResponseHeaders` copies the two names onto the request, replacing any the request brought with it. To keep them in the access log:
 

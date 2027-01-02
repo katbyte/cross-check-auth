@@ -58,6 +58,8 @@ gh attestation verify cross-check-auth_linux_amd64.tar.gz --repo katbyte/cross-c
        cross-check-auth:
          forwardAuth:
            address: "http://cross-check-auth:8099/"
+           trustForwardHeader: false
+           maxResponseBodySize: 4096
            authResponseHeaders:
              - X-Cross-Check-Auth-User
              - X-Cross-Check-Auth-User-From

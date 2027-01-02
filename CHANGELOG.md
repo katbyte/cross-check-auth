@@ -3,6 +3,7 @@
 ## 0.4.2 (Unreleased)
 
 - **A release needs a signed tag.** One made without `git tag -s` stops before anything is built.
+- **The Traefik examples set two more settings.** `trustForwardHeader` and `maxResponseBodySize`, which Traefik 3.7 warns about when left out.
 
 ## 0.4.1 (2027-01-01)
 
