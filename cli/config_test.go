@@ -72,8 +72,8 @@ func TestDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if f.Listen != ":8099" || f.Remember != 5*time.Minute || f.RememberRefused != 30*time.Second || f.RememberName != time.Hour || f.BypassFor != 10*time.Minute || f.BypassGrace != 10*time.Minute || f.State != "" || f.Timeout != 5*time.Second || f.Tries != 10 {
-		t.Errorf("defaults = %s, remembering %s, %s and %s, bypassing for %s, waiting %s, %d tries; want :8099, 5m, 30s, 1h, 10m, 5s and 10", f.Listen, f.Remember, f.RememberRefused, f.RememberName, f.BypassFor, f.Timeout, f.Tries)
+	if f.Listen != ":8099" || f.Remember != 5*time.Minute || f.RememberRefused != 30*time.Second || f.RememberName != 90*time.Minute || f.BypassFor != 90*time.Minute || f.BypassGrace != 10*time.Minute || f.State != "" || f.Timeout != 5*time.Second || f.Tries != 10 {
+		t.Errorf("defaults = %s, remembering %s, %s and %s, bypassing for %s, waiting %s, %d tries; want :8099, 5m, 30s, 90m, 90m, 5s and 10", f.Listen, f.Remember, f.RememberRefused, f.RememberName, f.BypassFor, f.Timeout, f.Tries)
 	}
 
 	if f.Watch || f.Strict || f.PassWhenUnreachable || f.Plain.Allow || len(f.Plain.For) != 0 || len(f.TrustedProxies) != 0 || f.Kind != "" || f.Server != "" {

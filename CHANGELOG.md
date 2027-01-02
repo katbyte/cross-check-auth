@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1 (2027-01-01)
+
+- **An app left paused is not refused its pictures when it wakes.** `--bypass-for` and `--remember-name` now default to 90 minutes.
+- **The image holds the program and nothing else.** No shell for someone who broke in to use; `cross-check-auth health` is its health check.
+- **The compose examples lock it down.** A network of its own, files that cannot be written to and no privileges.
+
 ## 0.3.0 (2027-01-01)
 
 - **Audiobookshelf is supported.** `--kind audiobookshelf` keeps its covers, and the book being played, from strangers.

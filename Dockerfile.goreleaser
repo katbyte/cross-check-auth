@@ -1,23 +1,28 @@
 # Used by goreleaser (dockers_v2 in .goreleaser.yaml) to publish ghcr.io/katbyte/cross-check-auth on
-# tag: the build context holds the prebuilt binary per platform, so this only copies it onto
-# alpine. Dockerfile (from source) is what make docker uses; keep the two final stages in sync.
+# tag: the build context holds the prebuilt binary per platform, so this only copies it into an
+# image that holds nothing else. Dockerfile (from source) is what make docker uses; keep the two
+# final stages in sync.
 # alpine comes from Google's mirror of Docker Hub, which does not turn a shared release runner
 # away for having pulled too much (see release.yaml).
-FROM mirror.gcr.io/library/alpine:3.25
+FROM mirror.gcr.io/library/alpine:3.25 AS files
 RUN apk add --no-cache ca-certificates tzdata \
-    && adduser -D -H -u 65532 crosscheck \
-    && mkdir -p /var/lib/cross-check-auth \
-    && chown crosscheck:crosscheck /var/lib/cross-check-auth \
-    && chmod 0700 /var/lib/cross-check-auth
+    && mkdir -p /image/etc/ssl/certs /image/usr/share /image/var/lib/cross-check-auth \
+    && cp /etc/ssl/certs/ca-certificates.crt /image/etc/ssl/certs/ \
+    && cp -r /usr/share/zoneinfo /image/usr/share/ \
+    && chown 65532:65532 /image/var/lib/cross-check-auth \
+    && chmod 0700 /image/var/lib/cross-check-auth
+
+FROM scratch
+COPY --from=files /image/ /
 ARG TARGETPLATFORM
 COPY $TARGETPLATFORM/cross-check-auth /usr/local/bin/cross-check-auth
-USER crosscheck
+USER 65532:65532
 ENV CROSS_CHECK_AUTH_LISTEN=:8099
 # who is signed in at each address, kept across restarts: addresses and names, never keys
 ENV CROSS_CHECK_AUTH_STATE=/var/lib/cross-check-auth/state.json
 VOLUME /var/lib/cross-check-auth
 EXPOSE 8099
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
-  CMD wget -q --spider http://127.0.0.1:8099/healthz || exit 1
+# the program asks itself, wherever CROSS_CHECK_AUTH_LISTEN has it answering
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s CMD ["cross-check-auth", "health"]
 ENTRYPOINT ["cross-check-auth"]
 CMD ["serve"]

@@ -4,6 +4,8 @@ The proxy asks cross-check-auth about each request before passing it on, and pas
 
 Keep cross-check-auth where only the proxy can reach it. Anyone who can ask it directly can try keys on it.
 
+In Docker, give it a network that holds only it, the proxy and the server, and publish no port. Nothing else can ask it, and if it were broken into it could reach nothing else. [`docker-compose.yml`](../docker-compose.yml) does this, and runs it read-only with no privileges. The image holds no shell.
+
 ## Traefik
 
 ```yaml
@@ -106,4 +108,4 @@ When another proxy sits in front of the one that asks, name it with `--trusted-p
 | 429 | too many refused keys from this address in a minute |
 | 503 | the server could not be asked |
 
-`/healthz` answers 200 while it is up.
+`/healthz` answers 200 while it is up. `cross-check-auth health` asks it, and is the image's health check.

@@ -448,3 +448,31 @@ func TestServeRefusesSettingsThatCannotBeRight(t *testing.T) {
 		t.Errorf("an address already taken: %v, want it named", err)
 	}
 }
+
+// The health command passes while the program is up and fails when nothing answers. It asks where --listen says, on this machine when that
+// names every address, and reads the setting from the environment as the image's health check leaves it to.
+func TestHealthAsksTheRunningProgram(t *testing.T) {
+	alone(t)
+
+	at, _ := serving(t, embytest.New(t))
+
+	_, port, err := net.SplitHostPort(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, listen := range []string{at, ":" + port, "0.0.0.0:" + port} {
+		if _, err := run(t, "health", "--listen", listen); err != nil {
+			t.Errorf("--listen %s with the program up: %v", listen, err)
+		}
+	}
+
+	if _, err := run(t, "health", "--listen", free(t)); err == nil {
+		t.Error("nothing was listening, and the health check passed")
+	}
+
+	t.Setenv(envName("listen"), at)
+	if _, err := run(t, "health"); err != nil {
+		t.Errorf("with the address in the environment: %v", err)
+	}
+}

@@ -31,11 +31,13 @@ const (
 	FromMemory = "memory"
 )
 
-// DefaultRememberName is how long an address keeps the name last confirmed for it.
-const DefaultRememberName = time.Hour
+// DefaultRememberName is how long an address keeps the name last confirmed for it. It is no shorter than DefaultBypass: an address forgotten sooner
+// would lose its bypass at a restart.
+const DefaultRememberName = 90 * time.Minute
 
-// DefaultBypass is how long after a key was accepted from an address that address may ask a bypass path without one.
-const DefaultBypass = 10 * time.Minute
+// DefaultBypass is how long after a key was accepted from an address that address may ask a bypass path without one. It is long enough for a film
+// left paused: a paused app sends nothing, and on waking some ask for pictures before they next send their key.
+const DefaultBypass = 90 * time.Minute
 
 // DefaultGrace is how long after starting with nothing remembered a bypass path is passed without a key from any address.
 const DefaultGrace = 10 * time.Minute

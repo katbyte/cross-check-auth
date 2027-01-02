@@ -83,6 +83,7 @@ what is passed then.`,
 	})
 
 	root.AddCommand(serveCmd(f, load))
+	root.AddCommand(healthCmd(f, load))
 
 	return root
 }

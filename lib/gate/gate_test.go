@@ -498,7 +498,7 @@ func TestAStateFileKeepsWhoIsSignedInAcrossARestart(t *testing.T) {
 	t.Parallel()
 
 	file := filepath.Join(t.TempDir(), "state.json")
-	o := gate.Options{Bypass: 10 * time.Minute, Grace: 10 * time.Minute, State: file}
+	o := gate.Options{Bypass: 10 * time.Minute, Grace: 10 * time.Minute, RememberName: time.Hour, State: file}
 
 	// a first start has nothing to read, so it has its grace
 	first := stand(t, o)

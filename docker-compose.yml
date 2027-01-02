@@ -1,14 +1,17 @@
-# Default always-on deployment: runs the released image from ghcr.io beside the reverse proxy
-# and the server, on a network the three share.
+# Default always-on deployment: runs the released image from ghcr.io beside the reverse proxy and the server.
 # To run a local build instead: make docker, then set image: cross-check-auth (or add build: .).
-# No port is published: only the proxy asks it, over the shared network. docs/proxies.md has
-# the proxy's side.
-# The image's own healthcheck asks /healthz on the default port; add a healthcheck here if
-# CROSS_CHECK_AUTH_LISTEN names another.
+# It has a network of its own, which the proxy and the server join and nothing else does: no other container can ask it, and if it were broken
+# into it could reach no other. No port is published. docs/proxies.md has the proxy's side.
+# It runs with nothing it does not need: its files cannot be written to, and it has no privileges and can gain none. The image holds no shell.
+# The image's own healthcheck asks wherever CROSS_CHECK_AUTH_LISTEN has it answering.
 
 networks:
-  net:
-    name: net
+  cross-check-auth:
+    name: cross-check-auth
+
+volumes:
+  # who is signed in at each address, kept across restarts: addresses and names, never keys
+  cross-check-auth-state:
 
 services:
   cross-check-auth:
@@ -16,12 +19,19 @@ services:
     container_name: cross-check-auth
     hostname: cross-check-auth
     restart: always
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     networks:
-      net:
+      cross-check-auth:
+    volumes:
+      - cross-check-auth-state:/var/lib/cross-check-auth
     environment:
       - "TZ=UTC"
       - "CROSS_CHECK_AUTH_KIND=emby"
-      # the server's own address on the shared network, not the public one
+      # the server's own address on the network above, not the public one
       - "CROSS_CHECK_AUTH_SERVER=http://emby:8096"
       - "CROSS_CHECK_AUTH_ALLOW_HTTP_FOR=emby:8096"
       # pass everything and log what would have been refused; take this out to enforce
