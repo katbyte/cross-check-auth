@@ -27,7 +27,7 @@ const (
 	// FromKey is a name the server gave for the key on this request.
 	FromKey = "key"
 	// FromMemory is the name last confirmed for the request's address, on a request that named nobody itself. It is a guess for the log, and a
-	// reason to pass only on a bypass path: see plugins.Bypass.
+	// reason to pass only on a bypass path: see plugins.BypassIP.
 	FromMemory = "memory"
 )
 
@@ -47,6 +47,8 @@ const DefaultGrace = 10 * time.Minute
 const (
 	whyOpen        = "open path"
 	whyUserIP      = "user ip"
+	whyPlaying     = "user playing"
+	whyNotPlaying  = "not playing"
 	whyStarted     = "just started"
 	whyAccepted    = "key accepted"
 	whyNoKey       = "no key"
@@ -71,13 +73,13 @@ type Options struct {
 	Tries           int
 	// RememberName is how long an address keeps the name last confirmed for it; 0 is DefaultRememberName.
 	RememberName time.Duration
-	// Bypass is how long after a key was accepted from an address that address may ask a bypass path without one: see plugins.Bypass. 0 is never.
+	// Bypass is how long after a key was accepted from an address that address may ask a bypass path without one: see plugins.BypassIP. 0 is never.
 	Bypass time.Duration
 	// Grace is how long after starting a bypass path is passed without a key from any address, while the gate learns again who is signed in
-	// where: an app mid-stream would otherwise lose pieces until its next request with a key. It is skipped when State was read back. 0 is
-	// never.
+	// where: an app mid-stream would otherwise lose pieces until its next request with a key. It is skipped when State was read back, unless
+	// State is from before it said what was playing: then a signed-in address has the grace for a player's paths. 0 is never.
 	Grace time.Duration
-	// State is a file that keeps who is signed in at each address across restarts: addresses and names, never keys. "" keeps nothing.
+	// State is a file that keeps who is signed in at each address, and what they are playing, across restarts: never keys. "" keeps nothing.
 	State string
 	// Trusted are the proxies between the viewer and the gate whose word on where a request came from is taken.
 	Trusted []netip.Prefix
@@ -94,12 +96,16 @@ type Gate struct {
 	o    Options
 	book *answers.Book
 
-	// started is when the gate was made, and restored whether it read anyone back from the state file
+	// started is when the gate was made, and restored whether it read anyone back from the state file. unsure is whether that file was written
+	// before the gate kept what each address is playing, so it has that to learn again
 	started  time.Time
 	restored bool
+	unsure   bool
 
 	mu    sync.Mutex
 	names map[string]named
+	// playing is the items each address asked to play, and when it last did: see plugins.BypassPlaying
+	playing map[string]map[string]time.Time
 	// unsaved is whether names changed since the state file was written, and unwritable whether writing it has failed
 	unsaved    bool
 	unwritable bool
@@ -142,7 +148,7 @@ func New(o Options) *Gate {
 
 	book := answers.New(answers.Options{Ask: o.Kind.Ask, Remember: o.Remember, RememberRefused: o.RememberRefused, Tries: o.Tries, Now: o.Now})
 
-	g := &Gate{o: o, book: book, names: map[string]named{}, started: o.Now()}
+	g := &Gate{o: o, book: book, names: map[string]named{}, playing: map[string]map[string]time.Time{}, started: o.Now()}
 	g.restore()
 
 	return g
@@ -162,10 +168,10 @@ type decision struct {
 	pass   bool
 	why    string
 	status int
-	// bypassed is a pass given for the address alone: see plugins.Bypass
+	// bypassed is a pass given with no key, for the address or for what it is playing: see plugins.BypassIP and plugins.BypassPlaying
 	bypassed bool
-	// listed is how the request's path is listed: "open", "bypass", or "" for a path not on the kind's list. rule is the name of the rule it
-	// comes under
+	// listed is how the request's path is listed: "open", "bypass-ip", "bypass-playing", or "" for a path not on the kind's list. rule is the
+	// name of the rule it comes under
 	listed string
 	rule   string
 	found  []string
@@ -228,7 +234,14 @@ func (g *Gate) decide(ctx context.Context, req *plugins.Request, client string) 
 			}
 
 			return d
-		case plugins.Bypass:
+		case plugins.BypassPlaying:
+			// a player asks these bare. A request that does bring a key has it judged as usual
+			if keys.None() {
+				g.player(&d, req, client)
+
+				return d
+			}
+		case plugins.BypassIP:
 			// an app in use asks these bare, between requests that carry its key. A request that does bring a key has it judged as usual
 			if user := g.lately(client); user != "" && keys.None() {
 				d.pass, d.bypassed, d.why = true, true, whyUserIP
@@ -279,6 +292,7 @@ func (g *Gate) decide(ctx context.Context, req *plugins.Request, client string) 
 	case answers.Accepted:
 		d.pass, d.why = true, whyAccepted
 		g.name(&d, client, said.User)
+		g.play(client, g.o.Kind.Playing(req))
 	case answers.Refused:
 		d.why = whyRefused
 	case answers.TooMany:
@@ -339,6 +353,93 @@ func (g *Gate) proven(ctx context.Context) (why string, status int, err error) {
 	return "", 0, nil
 }
 
+// player decides a player's request with no key: passed for an item its address asked to play with a key within the bypass time. Just after a
+// start that knows nothing of what is playing it is passed as the address alone would be, and the item learned, so a film already on goes on.
+func (g *Gate) player(d *decision, req *plugins.Request, client string) {
+	item, user := g.o.Kind.Playing(req), g.lately(client)
+
+	switch {
+	case user != "" && g.inPlay(client, item):
+		d.pass, d.bypassed, d.why = true, true, whyPlaying
+		d.user, d.from = user, FromMemory
+	case g.starting(), user != "" && g.catchingUp():
+		g.play(client, item)
+		d.pass, d.bypassed, d.why = true, true, whyStarted
+	case user != "":
+		d.why = whyNotPlaying
+	default:
+		d.why = whyNoKey
+	}
+}
+
+// mostPlaying is the most items an address is kept as playing. The one asked for longest ago goes first.
+const mostPlaying = 64
+
+// playingFor is how long an item stays as playing after an address last asked for it with a key. It outlasts the bypass time on purpose: a film
+// left paused longer than that goes on once its app shows a key again. Players were seen fetching pieces four hours after asking to play.
+const playingFor = 24 * time.Hour
+
+// play remembers that an address is playing an item, for playingFor.
+func (g *Gate) play(client, item string) {
+	if item == "" || g.o.Bypass <= 0 {
+		return
+	}
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	now := g.o.Now()
+
+	items, found := g.playing[client]
+	if !found {
+		if len(g.playing) >= mostNames {
+			for address, items := range g.playing {
+				if len(inDate(items, now)) == 0 {
+					delete(g.playing, address)
+				}
+			}
+			// still full of addresses in date: start over rather than grow without end
+			if len(g.playing) >= mostNames {
+				clear(g.playing)
+			}
+		}
+
+		items = map[string]time.Time{}
+		g.playing[client] = items
+	}
+
+	if _, known := items[item]; !known {
+		if len(items) >= mostPlaying {
+			oldest := ""
+			for other, at := range items {
+				if oldest == "" || at.Before(items[oldest]) {
+					oldest = other
+				}
+			}
+			delete(items, oldest)
+		}
+
+		g.unsaved = true
+	}
+
+	items[item] = now
+}
+
+// inPlay is whether an address asked to play an item within playingFor.
+func (g *Gate) inPlay(client, item string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	at, found := g.playing[client][item]
+
+	return found && item != "" && g.o.Now().Before(at.Add(playingFor))
+}
+
+// catchingUp is whether the gate is in its grace after reading a state file that does not say what anyone is playing.
+func (g *Gate) catchingUp() bool {
+	return g.o.Grace > 0 && g.unsure && g.o.Now().Before(g.started.Add(g.o.Grace))
+}
+
 // name puts a user's name on a decision and remembers it for the address.
 func (g *Gate) name(d *decision, client, user string) {
 	if user == "" {
@@ -350,6 +451,7 @@ func (g *Gate) name(d *decision, client, user string) {
 	defer g.mu.Unlock()
 
 	now := g.o.Now()
+
 	if len(g.names) >= mostNames {
 		for address, n := range g.names {
 			if !now.Before(n.until) {

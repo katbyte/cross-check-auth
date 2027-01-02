@@ -266,11 +266,21 @@ func (e *Emby) viewer(ctx context.Context, keys plugins.Keys) bool {
 // Rule is the rule a request comes under. Emby reads a path in any case and under an optional /emby or /mediabrowser, so those are taken off
 // first; any other way of writing a path is left unlisted.
 func (e *Emby) Rule(r *plugins.Request) (plugins.Rule, bool) {
-	if !plugins.Plain(r.Path) {
+	path, plain := bare(r.Path)
+	if !plain {
 		return plugins.Rule{}, false
 	}
 
-	path := strings.ToLower(r.Path)
+	return e.table.Match(r.Method, path)
+}
+
+// bare is a path in lower case with the optional /emby or /mediabrowser taken off, and whether it was written plainly: see plugins.Plain.
+func bare(path string) (string, bool) {
+	if !plugins.Plain(path) {
+		return "", false
+	}
+
+	path = strings.ToLower(path)
 	for _, prefix := range []string{"/emby", "/mediabrowser"} {
 		if rest, found := strings.CutPrefix(path, prefix); found && (rest == "" || strings.HasPrefix(rest, "/")) {
 			path = rest
@@ -282,7 +292,27 @@ func (e *Emby) Rule(r *plugins.Request) (plugins.Rule, bool) {
 		path = "/"
 	}
 
-	return e.table.Match(r.Method, path)
+	return path, true
+}
+
+// asksToPlay is the call an app makes, with its key, before it plays an item: Emby answers it with where the stream is.
+var asksToPlay = plugins.NewTemplate("/Items/{Id}/PlaybackInfo")
+
+// Playing is the item a request plays: the one it asks Emby to play, or the one a piece of a stream or a subtitle file belongs to. "" is neither.
+// The gate passes a player's keyless requests only for an item its address asked for this way with a key.
+func (e *Emby) Playing(r *plugins.Request) string {
+	path, plain := bare(r.Path)
+	if !plain {
+		return ""
+	}
+
+	if method := strings.ToUpper(r.Method); method == http.MethodPost || method == http.MethodGet {
+		if item := asksToPlay.Value(path, "Id"); item != "" {
+			return item
+		}
+	}
+
+	return e.table.Item(r.Method, path)
 }
 
 func (e *Emby) Rules() []plugins.Rule { return e.table.Rules() }

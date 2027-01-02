@@ -18,15 +18,22 @@ import (
 // saveEvery is how often what changed is written to the state file. It is also written when the gate is told to stop.
 const saveEvery = 30 * time.Second
 
-// kept is the state file: who was last confirmed at each address, and when. It never holds a key.
+// kept is the state file: who was last confirmed at each address, when, and what they asked to play. It never holds a key.
 type kept struct {
+	// Version is keptVersion in a file this program wrote, and less in one from before it kept what is playing
+	Version   int                 `json:"version"`
 	Addresses map[string]keptName `json:"addresses"`
 }
+
+// keptVersion is the state file's version since it says what each address is playing.
+const keptVersion = 2
 
 type keptName struct {
 	User  string    `json:"user"`
 	At    time.Time `json:"at"`
 	Until time.Time `json:"until"`
+	// Playing is each item the address asked to play, and when
+	Playing map[string]time.Time `json:"playing,omitempty"`
 }
 
 // restore reads the state file, so a restart does not forget who is signed in where. What has aged out is left behind. A file that is not
@@ -61,16 +68,43 @@ func (g *Gate) restore() {
 		}
 
 		g.names[address] = named{user: n.User, at: n.At, until: n.Until}
+
+		if playing := inDate(n.Playing, now); len(playing) > 0 && len(playing) <= mostPlaying {
+			g.playing[address] = playing
+		}
 	}
 
 	g.restored = len(g.names) > 0
+	g.unsure = g.restored && was.Version < keptVersion
 
-	is := kept{Addresses: map[string]keptName{}}
-	for address, n := range g.names {
-		is.Addresses[address] = keptName{User: n.user, At: n.at, Until: n.until}
-	}
+	is := g.keeping(now)
 
 	g.tell("state read", is, now, logrus.Fields{"aged_out": len(was.Addresses) - len(is.Addresses)})
+}
+
+// keeping is what the state file should hold now: every address whose name is in date, with what it is playing. The caller holds the lock, or
+// is the only one there yet.
+func (g *Gate) keeping(now time.Time) kept {
+	is := kept{Version: keptVersion, Addresses: map[string]keptName{}}
+	for address, n := range g.names {
+		if now.Before(n.until) {
+			is.Addresses[address] = keptName{User: n.user, At: n.at, Until: n.until, Playing: inDate(g.playing[address], now)}
+		}
+	}
+
+	return is
+}
+
+// inDate is a copy of the items an address is playing, less any asked for longer ago than playingFor.
+func inDate(playing map[string]time.Time, now time.Time) map[string]time.Time {
+	out := map[string]time.Time{}
+	for item, at := range playing {
+		if now.Before(at.Add(playingFor)) {
+			out[item] = at
+		}
+	}
+
+	return out
 }
 
 // tell says among the decisions what the state file holds: one line for the file, then one for each address with who is remembered there
@@ -80,7 +114,7 @@ func (g *Gate) tell(msg string, is kept, now time.Time, more logrus.Fields) {
 
 	for _, address := range slices.Sorted(maps.Keys(is.Addresses)) {
 		n := is.Addresses[address]
-		g.o.Decisions.WithFields(logrus.Fields{"client": address, "user": n.User, "for": n.Until.Sub(now).Round(time.Second).String()}).Info("remembered")
+		g.o.Decisions.WithFields(logrus.Fields{"client": address, "user": n.User, "for": n.Until.Sub(now).Round(time.Second).String(), "playing": len(n.Playing)}).Info("remembered")
 	}
 }
 
@@ -115,12 +149,8 @@ func (g *Gate) save(last bool) {
 		return
 	}
 
-	now, is := g.o.Now(), kept{Addresses: map[string]keptName{}}
-	for address, n := range g.names {
-		if now.Before(n.until) {
-			is.Addresses[address] = keptName{User: n.user, At: n.at, Until: n.until}
-		}
-	}
+	now := g.o.Now()
+	is := g.keeping(now)
 	g.unsaved = false
 	g.mu.Unlock()
 

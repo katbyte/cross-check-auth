@@ -248,3 +248,6 @@ func (j *Jellyfin) Rule(r *plugins.Request) (plugins.Rule, bool) {
 }
 
 func (j *Jellyfin) Rules() []plugins.Rule { return j.table.Rules() }
+
+// Playing is always "": no path of Jellyfin's is passed for what is playing.
+func (*Jellyfin) Playing(*plugins.Request) string { return "" }

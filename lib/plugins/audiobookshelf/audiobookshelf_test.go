@@ -480,7 +480,7 @@ func TestBypassPathsAreFound(t *testing.T) {
 		{plain, "GET", "/public/session/8131", nil, false},
 	} {
 		rule, listed := c.kind.Rule(request(c.method, c.path, c.headers...))
-		if (listed && rule.Pass == plugins.Bypass) != c.bypass {
+		if (listed && rule.Pass.Bypass()) != c.bypass {
 			t.Errorf("%s %s: listed %v as %q; want bypass %v", c.method, c.path, listed, rule.Pass, c.bypass)
 		}
 	}

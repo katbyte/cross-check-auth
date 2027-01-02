@@ -50,7 +50,7 @@ var rules = []plugins.Rule{
 	{Methods: post, Path: "/Users/AuthenticateByName", Pass: plugins.Open, Reason: whySignIn},
 
 	// signed in: a plug-in's settings page, which Jellyfin sends to anyone. A bypass and not closed, since how its web app asks is not measured
-	{Methods: read, Path: "/web/ConfigurationPage", Pass: plugins.Bypass, Reason: whyPlugInPage},
+	{Methods: read, Path: "/web/ConfigurationPage", Pass: plugins.BypassIP, Reason: whyPlugInPage},
 
 	// optional, closed by --strict: asking for a forgotten password
 	{Methods: post, Path: "/Users/ForgotPassword", Pass: plugins.Open, Optional: true, Reason: whyForgot},

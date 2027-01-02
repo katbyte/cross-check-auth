@@ -395,7 +395,7 @@ func TestBypassPathsAreFound(t *testing.T) {
 		{based, "GET", "/media/web/configurationpages", false},
 	} {
 		rule, listed := c.kind.Rule(request(c.method, c.path))
-		if listed != c.bypass || (rule.Pass == plugins.Bypass) != c.bypass {
+		if listed != c.bypass || rule.Pass.Bypass() != c.bypass {
 			t.Errorf("%s %s: listed %v as %q; want bypass %v and never open", c.method, c.path, listed, rule.Pass, c.bypass)
 		}
 	}

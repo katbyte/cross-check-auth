@@ -155,7 +155,7 @@ func (f *FlagData) named() error {
 		if slices.Contains(tidy(f.Close), name) {
 			return fmt.Errorf("--open (%s) and --close (%s) both name %q: it can be one or the other", envName("open"), envName("close"), name)
 		}
-		if slices.ContainsFunc(every, func(r plugins.Rule) bool { return r.Name == name && r.Pass == plugins.Bypass }) {
+		if slices.ContainsFunc(every, func(r plugins.Rule) bool { return r.Name == name && r.Pass.Bypass() }) {
 			return fmt.Errorf("--open (%s) cannot name %q: it is passed with no key only from a signed-in address, and that is not widened to everyone", envName("open"), name)
 		}
 	}

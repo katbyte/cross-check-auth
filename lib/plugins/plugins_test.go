@@ -118,7 +118,7 @@ func TestKept(t *testing.T) {
 		{Path: "/forgot", Pass: plugins.Open, Optional: true, Name: "forgot-password"},
 		{Path: "/forgot/pin", Pass: plugins.Open, Optional: true, Name: "forgot-password"},
 		{Path: "/ping", Pass: plugins.Open, Optional: true, Name: "ping"},
-		{Path: "/piece", Pass: plugins.Bypass, Name: "player"},
+		{Path: "/piece", Pass: plugins.BypassIP, Name: "player"},
 	}
 
 	for name, c := range map[string]struct {
@@ -160,7 +160,7 @@ func TestARuleLeavesOutItsExceptions(t *testing.T) {
 
 	table := plugins.NewTable(
 		plugins.Rule{Methods: []string{"GET"}, Path: "/web/*", Except: []string{"/web/Page", "/web/Pages", "/web/private/*"}, Pass: plugins.Open, Why: "files"},
-		plugins.Rule{Methods: []string{"GET"}, Path: "/web/Page", Pass: plugins.Bypass, Why: "page"},
+		plugins.Rule{Methods: []string{"GET"}, Path: "/web/Page", Pass: plugins.BypassIP, Why: "page"},
 	)
 
 	for _, c := range []struct{ path, want string }{
@@ -210,7 +210,7 @@ func TestTableMatch(t *testing.T) {
 	t.Parallel()
 
 	table := plugins.NewTable(
-		plugins.Rule{Methods: []string{"GET", "HEAD"}, Path: "/Videos/{Id}/Subtitles/{Index}/Stream.{Format}", Pass: plugins.Bypass, Why: "subtitles"},
+		plugins.Rule{Methods: []string{"GET", "HEAD"}, Path: "/Videos/{Id}/Subtitles/{Index}/Stream.{Format}", Pass: plugins.BypassPlaying, Item: "Id", Why: "subtitles"},
 		plugins.Rule{Methods: []string{"GET"}, Path: "/", Pass: plugins.Open, Why: "front"},
 		plugins.Rule{Methods: []string{"GET"}, Path: "/web/*", Pass: plugins.Open, Why: "files"},
 		plugins.Rule{Methods: []string{"POST"}, Path: "/Users/AuthenticateByName", Pass: plugins.Open, Why: "sign-in"},
@@ -250,5 +250,72 @@ func TestTableMatch(t *testing.T) {
 
 	if got := table.Rules(); len(got) != 5 {
 		t.Errorf("Paths() has %d paths, want the 5 it was made with", len(got))
+	}
+}
+
+// A rule for what is playing says which part of its path is the item, and the table gives that part of a path back. No other rule has an item,
+// and a rule that gets this wrong is a mistake in the program.
+func TestTableItem(t *testing.T) {
+	t.Parallel()
+
+	table := plugins.NewTable(
+		plugins.Rule{Methods: []string{"GET"}, Path: "/Videos/{Id}/hls1/{PlaylistId}/{SegmentId}.{SegmentContainer}", Pass: plugins.BypassPlaying, Item: "Id", Why: "player"},
+		plugins.Rule{Methods: []string{"GET"}, Path: "/Items/{Id}/Images/{Type}", Pass: plugins.BypassIP, Why: "pictures"},
+		plugins.Rule{Methods: []string{"GET"}, Path: "/web/*", Pass: plugins.Open, Why: "files"},
+	)
+
+	for _, c := range []struct{ method, path, want string }{
+		{"GET", "/videos/42/hls1/main/900.ts", "42"},
+		{"GET", "/videos/abc-1/hls1/subs/0.vtt", "abc-1"},
+		{"POST", "/videos/42/hls1/main/900.ts", ""},
+		{"GET", "/videos/42/hls1/main", ""},
+		{"GET", "/items/42/images/primary", ""},
+		{"GET", "/web/index.html", ""},
+		{"GET", "/items", ""},
+	} {
+		if got := table.Item(c.method, c.path); got != c.want {
+			t.Errorf("Item(%q, %q) = %q, want %q", c.method, c.path, got, c.want)
+		}
+	}
+
+	for what, wrong := range map[string]plugins.Rule{
+		"for what is playing, with no item":      {Path: "/Videos/{Id}/x", Pass: plugins.BypassPlaying},
+		"for what is playing, an item not in it": {Path: "/Videos/{Id}/x", Pass: plugins.BypassPlaying, Item: "Other"},
+		"for the address, with an item":          {Path: "/Videos/{Id}/x", Pass: plugins.BypassIP, Item: "Id"},
+		"open, with an item":                     {Path: "/Videos/{Id}/x", Pass: plugins.Open, Item: "Id"},
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("a rule %s was taken", what)
+				}
+			}()
+
+			plugins.NewTable(wrong)
+		}()
+	}
+}
+
+// A template gives back what a path has in place of one of its names, and nothing for a path that is not its own or a name it does not have.
+func TestTemplateValue(t *testing.T) {
+	t.Parallel()
+
+	template := plugins.NewTemplate("/Items/{Id}/PlaybackInfo")
+
+	for _, c := range []struct{ path, name, want string }{
+		{"/items/42/playbackinfo", "Id", "42"},
+		{"/items/42/playbackinfo", "id", "42"},
+		{"/items/42/playbackinfo", "Other", ""},
+		{"/items/42/playbackinfo/more", "Id", ""},
+		{"/items/42", "Id", ""},
+		{"/items//playbackinfo", "Id", ""},
+	} {
+		if got := template.Value(c.path, c.name); got != c.want {
+			t.Errorf("Value(%q, %q) = %q, want %q", c.path, c.name, got, c.want)
+		}
+	}
+
+	if !template.Matches("/items/42/playbackinfo") || template.Matches("/items/42/images/primary") {
+		t.Error("the template matches a path that is not its own, or not one that is")
 	}
 }

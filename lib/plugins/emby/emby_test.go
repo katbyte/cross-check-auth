@@ -374,9 +374,64 @@ func TestBypassPathsAreFound(t *testing.T) {
 		{"GET", "/emby/videos/6/hls1/main/../../../../Items", false},
 	} {
 		rule, listed := kind.Rule(request(c.method, c.path))
-		if listed != c.bypass || (rule.Pass == plugins.Bypass) != c.bypass {
+		if listed != c.bypass || rule.Pass.Bypass() != c.bypass {
 			t.Errorf("%s %s: listed %v as %q; want bypass %v and never open", c.method, c.path, listed, rule.Pass, c.bypass)
 		}
+	}
+}
+
+// A player's paths are passed for what is playing and the rest of the bypasses for the address alone. The item is the one an app asks to play
+// or the one a piece of the stream or a subtitle file belongs to, read as Emby reads a path, and nothing written any other way names one.
+func TestWhatARequestPlays(t *testing.T) {
+	t.Parallel()
+
+	kind := emby.New(emby.Options{})
+
+	for _, c := range []struct {
+		method, path string
+		pass         plugins.Pass
+	}{
+		{"GET", "/emby/videos/42/hls1/main/900.ts", plugins.BypassPlaying},
+		{"GET", "/emby/videos/42/hls1/subs/3.vtt", plugins.BypassPlaying},
+		{"GET", "/emby/videos/6/mediasource_6/Subtitles/2/Stream.vtt", plugins.BypassPlaying},
+		{"GET", "/emby/Items/6/Images/Primary", plugins.BypassIP},
+		{"GET", "/emby/Items/6/Images/Chapter/3", plugins.BypassIP},
+		{"GET", "/web/ConfigurationPage", plugins.BypassIP},
+	} {
+		if rule, _ := kind.Rule(request(c.method, c.path)); rule.Pass != c.pass {
+			t.Errorf("%s %s is listed as %q, want %q", c.method, c.path, rule.Pass, c.pass)
+		}
+	}
+
+	for _, c := range []struct{ method, path, want string }{
+		{"POST", "/emby/Items/42/PlaybackInfo", "42"},
+		{"GET", "/Items/42/PlaybackInfo", "42"},
+		{"post", "/EMBY/ITEMS/42/PLAYBACKINFO", "42"},
+		{"POST", "/mediabrowser/Items/42/PlaybackInfo", "42"},
+		{"GET", "/emby/videos/42/hls1/main/900.ts", "42"},
+		{"HEAD", "/Videos/42/mediasource_42/Subtitles/2/Stream.srt", "42"},
+		{"DELETE", "/emby/Items/42/PlaybackInfo", ""},
+		{"POST", "/emby/Items/42/PlaybackInfo/more", ""},
+		{"POST", "/emby/Items/42", ""},
+		{"POST", "/emby/Items/41/../42/PlaybackInfo", ""},
+		{"POST", "/emby/Items/4%32/PlaybackInfo", ""},
+		{"POST", "/emby/videos/42/hls1/main/900.ts", ""},
+		{"GET", "/emby/Items/42/Images/Primary", ""},
+		{"GET", "/emby/Items", ""},
+		{"GET", "/web/index.html", ""},
+	} {
+		if got := kind.Playing(request(c.method, c.path)); got != c.want {
+			t.Errorf("Playing(%s %s) = %q, want %q", c.method, c.path, got, c.want)
+		}
+	}
+
+	// with its rule closed a path is nobody's to play, and the ask to play still is
+	closed := emby.New(emby.Options{Close: []string{"player"}})
+	if got := closed.Playing(request("GET", "/emby/videos/42/hls1/main/900.ts")); got != "" {
+		t.Errorf("with the player rule closed a piece of the stream plays %q, want nothing", got)
+	}
+	if got := closed.Playing(request("POST", "/emby/Items/42/PlaybackInfo")); got != "42" {
+		t.Errorf("with the player rule closed the ask to play gives %q, want 42", got)
 	}
 }
 

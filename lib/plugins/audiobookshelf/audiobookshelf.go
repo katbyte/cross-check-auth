@@ -319,3 +319,7 @@ func (a *Audiobookshelf) Rule(r *plugins.Request) (plugins.Rule, bool) {
 }
 
 func (a *Audiobookshelf) Rules() []plugins.Rule { return a.table.Rules() }
+
+// Playing is always "": no path of Audiobookshelf's is passed for what is playing. Its player's paths hold a session's id, which the server
+// gives out in an answer the gate never sees.
+func (*Audiobookshelf) Playing(*plugins.Request) string { return "" }

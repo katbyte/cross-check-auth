@@ -36,6 +36,9 @@ var plugInPages = []string{"/web/ConfigurationPage", "/web/ConfigurationPages"}
 // from. Everything else needs a key. A bypass is listed only once a real app has been seen to ask for it with no key. The optional ones are
 // left out when --strict is set.
 //
+// A player's paths are a bypass for what is playing: passed only for an item the address asked to play with a key, which every app below was
+// seen to do first. Pictures cannot be tied to an item that way, since an app fetches them for everything it lists.
+//
 // The apps seen asking for a bypass with no key, on a server in use in December 2026 and January 2027:
 //   - player: the web app in a browser, Emby for Android, and the players of a Samsung TV and a Roku
 //   - subtitles: a Samsung TV's player. Emby for Android sends no key in the address either; its headers were not seen
@@ -62,19 +65,19 @@ var rules = []plugins.Rule{
 	// signing in
 	{Methods: post, Path: "/Users/AuthenticateByName", Pass: plugins.Open, Reason: whySignIn},
 
-	// playing: the pieces of the stream, which a player fetches with no key
-	{Methods: read, Path: "/Videos/{Id}/hls1/{PlaylistId}/{SegmentId}.{SegmentContainer}", Pass: plugins.Bypass, Reason: whyPlayer},
+	// playing: the pieces of the stream, which a player fetches with no key, for an item the address asked to play
+	{Methods: read, Path: "/Videos/{Id}/hls1/{PlaylistId}/{SegmentId}.{SegmentContainer}", Pass: plugins.BypassPlaying, Item: "Id", Reason: whyPlayer},
 
-	// playing: a whole subtitle file, which some players fetch with no key. Emby sends it to anyone, so it is a bypass and never open. Only the
-	// address a player has been seen to ask is listed: the others Emby answers the same way still need a key
-	{Methods: read, Path: "/Videos/{Id}/{MediaSourceId}/Subtitles/{Index}/Stream.{Format}", Pass: plugins.Bypass, Reason: whySubtitles},
+	// playing: a whole subtitle file, which some players fetch with no key, for an item the address asked to play. Emby sends it to anyone, so it
+	// is a bypass and never open. Only the address a player has been seen to ask is listed: the others Emby answers the same way still need a key
+	{Methods: read, Path: "/Videos/{Id}/{MediaSourceId}/Subtitles/{Index}/Stream.{Format}", Pass: plugins.BypassPlaying, Item: "Id", Reason: whySubtitles},
 
 	// browsing and playing: pictures, which an app fetches with no key, an item's main one and numbered ones such as chapters and backdrops
-	{Methods: read, Path: "/Items/{Id}/Images/{Type}", Pass: plugins.Bypass, Reason: whyPictures},
-	{Methods: read, Path: "/Items/{Id}/Images/{Type}/{Index}", Pass: plugins.Bypass, Reason: whyPictures},
+	{Methods: read, Path: "/Items/{Id}/Images/{Type}", Pass: plugins.BypassIP, Reason: whyPictures},
+	{Methods: read, Path: "/Items/{Id}/Images/{Type}/{Index}", Pass: plugins.BypassIP, Reason: whyPictures},
 
 	// signed in: a plug-in's settings page, which the web app fetches with no key. Emby sends it to anyone
-	{Methods: read, Path: "/web/ConfigurationPage", Pass: plugins.Bypass, Reason: whyPlugInPage},
+	{Methods: read, Path: "/web/ConfigurationPage", Pass: plugins.BypassIP, Reason: whyPlugInPage},
 
 	// optional, closed by --strict: asking for a forgotten password
 	{Methods: post, Path: "/Users/ForgotPassword", Pass: plugins.Open, Optional: true, Reason: whyForgot},

@@ -20,9 +20,9 @@ Nearly every request is answered from memory, by a hash of the key. The key itse
 - **`--remember`** is how long an accepted key passes without the server being asked again. It is also how long a key keeps working after it is taken away.
 - **`--remember-refused`** is the same for a refused key. Keep it short: a key refused while the server was mid-restart is refused that long.
 - **`--remember-name`** is how long an address keeps the name of whoever last signed in from it. Keep it no shorter than `--bypass-for`, or a restart forgets an address that could still ask bare.
-- **`--bypass-for`** is how long after a request with a key an address may ask a few listed paths without one. An app's player fetches each piece of a stream bare, so those would otherwise be refused. Only a request with a key starts the time again, and an app left paused sends none, so it is 90 minutes: long enough for a film left paused. `0` turns it off.
+- **`--bypass-for`** is how long after a request with a key an address may ask a few listed paths without one. An app's player fetches each piece of a stream bare, so those would otherwise be refused. A player's paths pass only for an item the address asked to play with a key, and pictures for the address alone. Only a request with a key starts the time again, and an app left paused sends none, so it is 90 minutes: long enough for a film left paused. `0` turns it off.
 - **`--bypass-grace`** is for a restart. Started with nobody remembered, it passes those same paths with no key from any address for this long, so an app already mid-stream is not cut off. Everything else still needs a key. `0` turns it off.
-- **`--state`** is a file that keeps who is signed in at each address across restarts, so there is nothing to relearn and no grace. It holds addresses and names, never keys, and only its owner can read it. What it holds ages out as it would have. The container image keeps one in `/var/lib/cross-check-auth`, a volume, so it lasts across a new container.
+- **`--state`** is a file that keeps who is signed in at each address across restarts, so there is nothing to relearn and no grace. It holds addresses, names and what each is playing, never keys, and only its owner can read it. What it holds ages out as it would have. The container image keeps one in `/var/lib/cross-check-auth`, a volume, so it lasts across a new container.
 
 ## Strict
 
@@ -68,9 +68,9 @@ Decisions go to standard output, one line each. With `--state`, so does a line w
 
 ```text
 level=info msg="state read" aged_out=2 file=/var/lib/cross-check-auth/state.json remembered=1
-level=info msg=remembered client=203.0.113.7 for=42m10s user=alice
+level=info msg=remembered client=203.0.113.7 for=42m10s playing=1 user=alice
 ```
 
-`for` is how much longer that address keeps the name.
+`for` is how much longer that address keeps the name, and `playing` how many items it asked to play.
 
 What the program says of itself goes to standard error: warnings and errors unless `--log` asks for more. `--log trace` shows each question put to the server, with every key blanked.

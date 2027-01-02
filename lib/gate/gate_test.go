@@ -34,6 +34,7 @@ const (
 	signIn       = "/emby/Users/AuthenticateByName"
 	webApp       = "/web/index.html"
 	segment      = "/emby/videos/6/hls1/main/900.ts"
+	picture      = "/emby/Items/6/Images/Primary"
 )
 
 // The addresses requests come from.
@@ -441,40 +442,124 @@ func TestAnAppInUseIsPassedWithoutItsKey(t *testing.T) {
 	s := stand(t, gate.Options{Bypass: 10 * time.Minute})
 	alice := s.emby.Viewer("alice", "alices-tv")
 
-	want(t, "before anyone signed in", s.ask(home, "GET", segment), http.StatusUnauthorized, "", "")
+	want(t, "before anyone signed in", s.ask(home, "GET", picture), http.StatusUnauthorized, "", "")
 	want(t, "alice", s.ask(home, "POST", "/emby/Sessions/Playing/Progress", "X-Emby-Token", alice), http.StatusOK, "alice", gate.FromKey)
 
-	want(t, "a piece of the stream, from alice's address", s.ask(home, "GET", segment), http.StatusOK, "alice", gate.FromMemory)
-	for _, part := range []string{"msg=bypassed", `why="user ip"`, "listed=bypass", "rule=player", "key=nowhere", "user=alice", "user_from=memory", "client=" + home} {
+	want(t, "a picture, from alice's address", s.ask(home, "GET", picture), http.StatusOK, "alice", gate.FromMemory)
+	for _, part := range []string{"msg=bypassed", `why="user ip"`, "listed=bypass-ip", "rule=pictures", "key=nowhere", "user=alice", "user_from=memory", "client=" + home} {
 		if !strings.Contains(s.last(), part) {
 			t.Errorf("the log of a bypass lacks %s: %s", part, s.last())
 		}
 	}
 
-	want(t, "the same from another address", s.ask(stranger, "GET", segment), http.StatusUnauthorized, "", "")
-	want(t, "the same sent as a change", s.ask(home, "POST", segment), http.StatusUnauthorized, "", gate.FromMemory)
-	want(t, "the same with a made-up key", s.ask(home, "GET", segment+"?api_key="+junk), http.StatusUnauthorized, "", gate.FromMemory)
-	want(t, "the same with her key", s.ask(stranger, "GET", segment+"?api_key="+alice), http.StatusOK, "alice", gate.FromKey)
+	want(t, "the same from another address", s.ask(stranger, "GET", picture), http.StatusUnauthorized, "", "")
+	want(t, "the same sent as a change", s.ask(home, "POST", picture), http.StatusUnauthorized, "", gate.FromMemory)
+	want(t, "the same with a made-up key", s.ask(home, "GET", picture+"?api_key="+junk), http.StatusUnauthorized, "", gate.FromMemory)
+	want(t, "the same with her key", s.ask(stranger, "GET", picture+"?api_key="+alice), http.StatusOK, "alice", gate.FromKey)
 	want(t, "an ordinary path, from alice's address", s.ask(home, "GET", items), http.StatusUnauthorized, "", gate.FromMemory)
-
-	// a whole subtitle file is one of them, since some players ask for it bare. Emby sends it to anyone, so a stranger is still refused it,
-	// and so is its other address, which no player has been seen to ask for bare
-	want(t, "a subtitle file, from alice's address", s.ask(home, "GET", subtitle), http.StatusOK, "alice", gate.FromMemory)
-	if !strings.Contains(s.last(), "msg=bypassed") || !strings.Contains(s.last(), "rule=subtitles") {
-		t.Errorf("the subtitle file is not logged as a bypass under its rule: %s", s.last())
-	}
-	want(t, "a subtitle file, from an address nobody signed in from", s.ask("192.0.2.44", "GET", subtitle), http.StatusUnauthorized, "", "")
-	want(t, "a subtitle file from a point on, from alice's address", s.ask(home, "GET", subtitleFrom), http.StatusUnauthorized, "", gate.FromMemory)
 
 	// nine minutes of nothing but bypasses do not move the ten along
 	s.clock.pass(9 * time.Minute)
-	want(t, "nine minutes on", s.ask(home, "GET", segment), http.StatusOK, "alice", gate.FromMemory)
+	want(t, "nine minutes on", s.ask(home, "GET", picture), http.StatusOK, "alice", gate.FromMemory)
 	s.clock.pass(2 * time.Minute)
-	want(t, "eleven minutes on", s.ask(home, "GET", segment), http.StatusUnauthorized, "", gate.FromMemory)
+	want(t, "eleven minutes on", s.ask(home, "GET", picture), http.StatusUnauthorized, "", gate.FromMemory)
 
 	never := stand(t, gate.Options{})
 	bob := never.emby.Viewer("bob", "bobs-tv")
 	want(t, "bob", never.ask(home, "GET", items+"?api_key="+bob), http.StatusOK, "bob", gate.FromKey)
+	want(t, "with no bypass set", never.ask(home, "GET", picture), http.StatusUnauthorized, "", gate.FromMemory)
+}
+
+// A player asks for the pieces of a stream and for a subtitle file with no key. Those are passed only for an item the same address asked to
+// play with a key Emby accepts: not for another item, not at another address, not once the address has gone the bypass time without a key,
+// and not a day after it was asked for. Emby sends a subtitle file to anyone, so this is what keeps it from someone who shares a viewer's
+// address.
+func TestAPlayerIsPassedOnlyWhatItsAddressAskedToPlay(t *testing.T) {
+	t.Parallel()
+
+	const (
+		play      = "/emby/Items/6/PlaybackInfo"
+		another   = "/emby/videos/7/hls1/main/900.ts"
+		elsewhere = "192.0.2.44"
+	)
+
+	s := stand(t, gate.Options{Bypass: 10 * time.Minute})
+	alice, bob := s.emby.Viewer("alice", "alices-tv"), s.emby.Viewer("bob", "bobs-tv")
+
+	// signed in is not enough: nothing has been asked for yet
+	want(t, "alice", s.ask(home, "POST", "/emby/Sessions/Playing/Progress", "X-Emby-Token", alice), http.StatusOK, "alice", gate.FromKey)
+	want(t, "a piece of the stream, before she asked to play it", s.ask(home, "GET", segment), http.StatusUnauthorized, "", gate.FromMemory)
+	for _, part := range []string{"msg=refuse", `why="not playing"`, "listed=bypass-playing", "rule=player", "key=nowhere"} {
+		if !strings.Contains(s.last(), part) {
+			t.Errorf("the log of a piece nobody asked to play lacks %s: %s", part, s.last())
+		}
+	}
+
+	want(t, "alice asks to play it", s.ask(home, "POST", play, "X-Emby-Token", alice), http.StatusOK, "alice", gate.FromKey)
+	want(t, "a piece of the stream", s.ask(home, "GET", segment), http.StatusOK, "alice", gate.FromMemory)
+	for _, part := range []string{"msg=bypassed", `why="user playing"`, "listed=bypass-playing", "rule=player", "key=nowhere", "user=alice", "user_from=memory", "client=" + home} {
+		if !strings.Contains(s.last(), part) {
+			t.Errorf("the log of a piece of what is playing lacks %s: %s", part, s.last())
+		}
+	}
+
+	want(t, "its subtitle file", s.ask(home, "GET", subtitle), http.StatusOK, "alice", gate.FromMemory)
+	if !strings.Contains(s.last(), "msg=bypassed") || !strings.Contains(s.last(), "rule=subtitles") {
+		t.Errorf("the subtitle file is not logged as a bypass under its rule: %s", s.last())
+	}
+
+	want(t, "a piece of another film", s.ask(home, "GET", another), http.StatusUnauthorized, "", gate.FromMemory)
+	want(t, "its subtitle file from a point on, which no player asks for bare", s.ask(home, "GET", subtitleFrom), http.StatusUnauthorized, "", gate.FromMemory)
+	want(t, "the piece sent as a change", s.ask(home, "POST", segment), http.StatusUnauthorized, "", gate.FromMemory)
+	want(t, "the piece with a made-up key", s.ask(home, "GET", segment+"?api_key="+junk), http.StatusUnauthorized, "", gate.FromMemory)
+
+	// what one address plays is not another's, signed in or not
+	want(t, "the piece, from an address nobody signed in from", s.ask(elsewhere, "GET", segment), http.StatusUnauthorized, "", "")
+	if !strings.Contains(s.last(), `why="no key"`) {
+		t.Errorf("a stranger's piece is not refused for having no key: %s", s.last())
+	}
+	want(t, "bob, elsewhere", s.ask(stranger, "GET", items+"?api_key="+bob), http.StatusOK, "bob", gate.FromKey)
+	want(t, "the piece, from bob's address", s.ask(stranger, "GET", segment), http.StatusUnauthorized, "", gate.FromMemory)
+
+	// asking with a key Emby refuses plays nothing, and a piece fetched with a good key does
+	want(t, "asking to play with a made-up key", s.ask(home, "POST", "/emby/Items/7/PlaybackInfo?api_key="+junk), http.StatusUnauthorized, "", gate.FromMemory)
+	want(t, "a piece of that film", s.ask(home, "GET", another), http.StatusUnauthorized, "", gate.FromMemory)
+	want(t, "the piece with her key", s.ask(home, "GET", another+"?api_key="+alice), http.StatusOK, "alice", gate.FromKey)
+	want(t, "the next piece, bare", s.ask(home, "GET", another), http.StatusOK, "alice", gate.FromMemory)
+
+	// nine minutes of nothing but bypasses do not move the ten along. A film left paused past them goes on once her app shows its key again
+	s.clock.pass(9 * time.Minute)
+	want(t, "nine minutes on", s.ask(home, "GET", segment), http.StatusOK, "alice", gate.FromMemory)
+	s.clock.pass(2 * time.Minute)
+	want(t, "eleven minutes on", s.ask(home, "GET", segment), http.StatusUnauthorized, "", gate.FromMemory)
+	if !strings.Contains(s.last(), `why="no key"`) {
+		t.Errorf("a piece from an address past its bypass time is not refused for having no key: %s", s.last())
+	}
+	want(t, "alice, back", s.ask(home, "POST", "/emby/Sessions/Playing/Progress", "X-Emby-Token", alice), http.StatusOK, "alice", gate.FromKey)
+	want(t, "the piece, now she is back", s.ask(home, "GET", segment), http.StatusOK, "alice", gate.FromMemory)
+
+	// a day after she asked to play it, it is no longer what she is playing, until she asks again
+	s.clock.pass(24 * time.Hour)
+	want(t, "alice, a day on", s.ask(home, "POST", "/emby/Sessions/Playing/Progress", "X-Emby-Token", alice), http.StatusOK, "alice", gate.FromKey)
+	want(t, "the piece, a day on", s.ask(home, "GET", segment), http.StatusUnauthorized, "", gate.FromMemory)
+	if !strings.Contains(s.last(), `why="not playing"`) {
+		t.Errorf("a piece of a film asked for a day ago is not refused as not playing: %s", s.last())
+	}
+	want(t, "alice asks to play it again", s.ask(home, "POST", play, "X-Emby-Token", alice), http.StatusOK, "alice", gate.FromKey)
+	want(t, "the piece, asked for again", s.ask(home, "GET", segment), http.StatusOK, "alice", gate.FromMemory)
+
+	// an address is kept as playing 64 items, and the one asked for longest ago goes first
+	for i := range 64 {
+		s.clock.pass(time.Second)
+		want(t, "asking to play one more", s.ask(home, "POST", "/emby/Items/"+strconv.Itoa(100+i)+"/PlaybackInfo", "X-Emby-Token", alice), http.StatusOK, "alice", gate.FromKey)
+	}
+	want(t, "the first film, 64 films on", s.ask(home, "GET", segment), http.StatusUnauthorized, "", gate.FromMemory)
+	want(t, "the second of the 64", s.ask(home, "GET", "/emby/videos/101/hls1/main/0.ts"), http.StatusOK, "alice", gate.FromMemory)
+	want(t, "the last of the 64", s.ask(home, "GET", "/emby/videos/163/hls1/main/0.ts"), http.StatusOK, "alice", gate.FromMemory)
+
+	never := stand(t, gate.Options{})
+	carol := never.emby.Viewer("carol", "carols-tv")
+	want(t, "carol asks to play it", never.ask(home, "POST", play, "X-Emby-Token", carol), http.StatusOK, "carol", gate.FromKey)
 	want(t, "with no bypass set", never.ask(home, "GET", segment), http.StatusUnauthorized, "", gate.FromMemory)
 }
 
@@ -502,6 +587,27 @@ func TestJustStartedTheBypassPathsNeedNoKey(t *testing.T) {
 	want(t, "with no bypass", stand(t, gate.Options{Grace: 10 * time.Minute}).ask(stranger, "GET", segment), http.StatusUnauthorized, "", "")
 }
 
+// A film already on when the gate starts goes on after the grace: what a player fetched bare in the grace is taken as what its address is
+// playing, once a key has been accepted from that address. Nothing else is, and an address that showed no key gets nothing.
+func TestAFilmAlreadyOnAtTheStartGoesOn(t *testing.T) {
+	t.Parallel()
+
+	s := stand(t, gate.Options{Bypass: 30 * time.Minute, Grace: 10 * time.Minute})
+	alice := s.emby.Viewer("alice", "alices-tv")
+
+	want(t, "a piece of the stream, just after starting", s.ask(home, "GET", segment), http.StatusOK, "", "")
+	want(t, "the same from a stranger", s.ask(stranger, "GET", segment), http.StatusOK, "", "")
+	want(t, "alice's app, reporting in", s.ask(home, "POST", "/emby/Sessions/Playing/Progress", "X-Emby-Token", alice), http.StatusOK, "alice", gate.FromKey)
+
+	s.clock.pass(11 * time.Minute)
+	want(t, "the next piece, after the grace", s.ask(home, "GET", segment), http.StatusOK, "alice", gate.FromMemory)
+	if !strings.Contains(s.last(), `why="user playing"`) {
+		t.Errorf("the film that was on is not passed as what is playing: %s", s.last())
+	}
+	want(t, "a piece of another film", s.ask(home, "GET", "/emby/videos/7/hls1/main/900.ts"), http.StatusUnauthorized, "", gate.FromMemory)
+	want(t, "the stranger, after the grace", s.ask(stranger, "GET", segment), http.StatusUnauthorized, "", "")
+}
+
 // With a state file a restart does not forget who is signed in where, so there is no grace: the known address is still passed and a stranger
 // still is not. What is remembered ages out as it would have, the file holds no key, and only its owner can read it. Reading it at the start
 // and writing it at the stop are each said, with who is remembered and for how much longer.
@@ -519,16 +625,16 @@ func TestAStateFileKeepsWhoIsSignedInAcrossARestart(t *testing.T) {
 	want(t, "a stranger, on a first start", first.ask(stranger, "GET", segment), http.StatusOK, "", "")
 
 	alice := first.emby.Viewer("alice", "alices-tv")
-	want(t, "alice", first.ask(home, "POST", "/emby/Sessions/Playing/Progress", "X-Emby-Token", alice), http.StatusOK, "alice", gate.FromKey)
+	want(t, "alice asks to play a film", first.ask(home, "POST", "/emby/Items/6/PlaybackInfo", "X-Emby-Token", alice), http.StatusOK, "alice", gate.FromKey)
 	first.stop()
-	said(t, "stopping", first, `msg="state written"`, "file="+file, "remembered=1", "msg=remembered", "client="+home, "user=alice", "for=1h0m0s")
+	said(t, "stopping", first, `msg="state written"`, "file="+file, "remembered=1", "msg=remembered", "client="+home, "user=alice", "for=1h0m0s", "playing=1")
 
 	raw, err := os.ReadFile(file) //nolint:gosec // G304: the file this test had the gate write
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), home) || !strings.Contains(string(raw), "alice") || strings.Contains(string(raw), alice) {
-		t.Errorf("the state file should name alice at her address and hold no key: %s", raw)
+	if !strings.Contains(string(raw), home) || !strings.Contains(string(raw), "alice") || !strings.Contains(string(raw), `"playing":{"6":`) || strings.Contains(string(raw), alice) {
+		t.Errorf("the state file should name alice at her address with the film she is playing, and hold no key: %s", raw)
 	}
 	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("the state file is %v (%v), want it readable by its owner alone", info.Mode().Perm(), err)
@@ -536,11 +642,16 @@ func TestAStateFileKeepsWhoIsSignedInAcrossARestart(t *testing.T) {
 
 	first.clock.pass(3 * time.Minute)
 	second := first.again(o)
-	said(t, "starting again", second, `msg="state read"`, "file="+file, "remembered=1", "aged_out=0", "msg=remembered", "client="+home, "user=alice", "for=57m0s")
-	want(t, "alice's address, after a restart", second.ask(home, "GET", segment), http.StatusOK, "alice", gate.FromMemory)
-	if !strings.Contains(second.last(), `why="user ip"`) {
-		t.Errorf("the pass after a restart is not put down to her address: %s", second.last())
+	said(t, "starting again", second, `msg="state read"`, "file="+file, "remembered=1", "aged_out=0", "msg=remembered", "client="+home, "user=alice", "for=57m0s", "playing=1")
+	want(t, "alice's film, after a restart", second.ask(home, "GET", segment), http.StatusOK, "alice", gate.FromMemory)
+	if !strings.Contains(second.last(), `why="user playing"`) {
+		t.Errorf("the pass after a restart is not put down to what she is playing: %s", second.last())
 	}
+	want(t, "a picture, after a restart", second.ask(home, "GET", picture), http.StatusOK, "alice", gate.FromMemory)
+	if !strings.Contains(second.last(), `why="user ip"`) {
+		t.Errorf("the picture after a restart is not put down to her address: %s", second.last())
+	}
+	want(t, "another film, after a restart", second.ask(home, "GET", "/emby/videos/7/hls1/main/900.ts"), http.StatusUnauthorized, "", gate.FromMemory)
 	want(t, "a stranger, after a restart", second.ask(stranger, "GET", segment), http.StatusUnauthorized, "", "")
 
 	// ten minutes after her key, not after the restart
@@ -573,6 +684,53 @@ func TestAStateFileKeepsWhoIsSignedInAcrossARestart(t *testing.T) {
 	if got := strings.Count(nowhere.log.String(), "could not be written"); got != 1 {
 		t.Errorf("a state file that cannot be written was warned of %d times, want once: %s", got, nowhere.log.String())
 	}
+}
+
+// A state file written before the gate kept what each address is playing says who is signed in and no more. So for the grace a signed-in
+// address is passed a player's paths as it used to be, and what it fetches is taken as what it is playing: a film on through an upgrade goes
+// on. A stranger gets nothing, and with no grace neither does anyone.
+func TestAStateFileFromBeforeWhatIsPlayingWasKept(t *testing.T) {
+	t.Parallel()
+
+	file := filepath.Join(t.TempDir(), "state.json")
+	o := gate.Options{Bypass: 30 * time.Minute, Grace: 10 * time.Minute, RememberName: time.Hour, State: file}
+
+	// as 0.3 wrote it: alice's key was accepted a minute ago
+	old := func(s *stood) {
+		at := s.clock.Now().Add(-time.Minute)
+
+		raw := `{"addresses":{"` + home + `":{"user":"alice","at":"` + at.Format(time.RFC3339) + `","until":"` + at.Add(time.Hour).Format(time.RFC3339) + `"}}}`
+		if err := os.WriteFile(file, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	first := stand(t, gate.Options{})
+	old(first)
+
+	s := first.again(o)
+	want(t, "alice's film, just after the upgrade", s.ask(home, "GET", segment), http.StatusOK, "alice", gate.FromMemory)
+	if !strings.Contains(s.last(), `why="just started"`) {
+		t.Errorf("the film on through an upgrade is not passed for the start: %s", s.last())
+	}
+	want(t, "a stranger, just after the upgrade", s.ask(stranger, "GET", segment), http.StatusUnauthorized, "", "")
+
+	s.clock.pass(11 * time.Minute)
+	want(t, "alice's film, after the grace", s.ask(home, "GET", segment), http.StatusOK, "alice", gate.FromMemory)
+	if !strings.Contains(s.last(), `why="user playing"`) {
+		t.Errorf("the film on through an upgrade is not kept as what is playing: %s", s.last())
+	}
+	want(t, "another film, after the grace", s.ask(home, "GET", "/emby/videos/7/hls1/main/900.ts"), http.StatusUnauthorized, "", gate.FromMemory)
+
+	// the file written since says what is playing, so the next start has nothing to learn
+	s.stop()
+	next := s.again(o)
+	want(t, "another film, just after a second start", next.ask(home, "GET", "/emby/videos/7/hls1/main/900.ts"), http.StatusUnauthorized, "", gate.FromMemory)
+	want(t, "alice's film, after a second start", next.ask(home, "GET", segment), http.StatusOK, "alice", gate.FromMemory)
+
+	old(next)
+	o.Grace = 0
+	want(t, "alice's film, with no grace", next.again(o).ask(home, "GET", segment), http.StatusUnauthorized, "", gate.FromMemory)
 }
 
 // said fails the test unless everything given is among what the gate wrote of its decisions.

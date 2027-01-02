@@ -61,7 +61,7 @@ Or build it from source with `go install github.com/katbyte/cross-check-auth@lat
 3. Read what it logs. Watching, it passes everything and says what it would have refused:
 
    ```text
-   level=warning msg="would refuse" asked=false client=203.0.113.9 key=nowhere listed=bypass method=GET path=/Videos/6/mediasource_6/Subtitles/2/Stream.srt rule=subtitles why="no key"
+   level=warning msg="would refuse" asked=false client=203.0.113.9 key=nowhere listed=bypass-playing method=GET path=/Videos/6/mediasource_6/Subtitles/2/Stream.srt rule=subtitles why="no key"
    ```
 
 4. Take `--watch` off to enforce.
@@ -77,7 +77,7 @@ A pass is answered with two headers, which the proxy copies onto the request and
 - `X-Cross-Check-Auth-User` is who the key belongs to.
 - `X-Cross-Check-Auth-User-From` is `key` when the server named them for this request's key. It is `memory` when the request carried no key and the name is whoever last signed in from its address.
 
-A name from memory lets a request through in one case only: a path the plug-in lists as asked for bare by an app in use, such as a piece of the stream it is playing, within `--bypass-for` of a request with a key from the same address. The log says `bypassed` for those.
+A name from memory lets a request through in one case only: a path the plug-in lists as asked for bare by an app in use, such as a piece of the stream it is playing, within `--bypass-for` of a request with a key from the same address. A player's paths pass only for an item that address asked to play with a key. The log says `bypassed` for those.
 
 A refusal names nobody, since it goes back to whoever asked. It carries `X-Cross-Check-Auth-User-From: memory` when someone signed in from that address lately, which is what tells a signed-in user's app from a stranger.
 

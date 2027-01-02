@@ -68,27 +68,27 @@ var rules = []plugins.Rule{
 	{Methods: readOrPost, Path: "/internal-api/refresh", Pass: plugins.Open, Reason: whyRenew},
 
 	// playing: the book itself, whole or in pieces, which a player fetches with no key
-	{Methods: read, Path: "/public/session/{Id}/track/{Index}", Pass: plugins.Bypass, Reason: whyPlayer},
-	{Methods: read, Path: "/hls/{Stream}/{File}", Pass: plugins.Bypass, Reason: whyPlayer},
+	{Methods: read, Path: "/public/session/{Id}/track/{Index}", Pass: plugins.BypassIP, Reason: whyPlayer},
+	{Methods: read, Path: "/hls/{Stream}/{File}", Pass: plugins.BypassIP, Reason: whyPlayer},
 
 	// browsing: pictures, which an app fetches with no key
-	{Methods: read, Path: "/api/items/{Id}/cover", Pass: plugins.Bypass, Reason: whyPictures},
-	{Methods: read, Path: "/api/authors/{Id}/image", Pass: plugins.Bypass, Reason: whyPictures},
+	{Methods: read, Path: "/api/items/{Id}/cover", Pass: plugins.BypassIP, Reason: whyPictures},
+	{Methods: read, Path: "/api/authors/{Id}/image", Pass: plugins.BypassIP, Reason: whyPictures},
 
 	// signed in: what a button in the web app sends. Sent when the key has just run out, it is what renews it
-	{Methods: post, Path: "/library", Pass: plugins.Bypass, Reason: whyAction},
-	{Methods: post, Path: "/library/*", Pass: plugins.Bypass, Reason: whyAction},
-	{Methods: post, Path: "/settings", Pass: plugins.Bypass, Reason: whyAction},
-	{Methods: post, Path: "/settings/*", Pass: plugins.Bypass, Reason: whyAction},
-	{Methods: post, Path: "/account", Pass: plugins.Bypass, Reason: whyAction},
-	{Methods: post, Path: "/account/*", Pass: plugins.Bypass, Reason: whyAction},
+	{Methods: post, Path: "/library", Pass: plugins.BypassIP, Reason: whyAction},
+	{Methods: post, Path: "/library/*", Pass: plugins.BypassIP, Reason: whyAction},
+	{Methods: post, Path: "/settings", Pass: plugins.BypassIP, Reason: whyAction},
+	{Methods: post, Path: "/settings/*", Pass: plugins.BypassIP, Reason: whyAction},
+	{Methods: post, Path: "/account", Pass: plugins.BypassIP, Reason: whyAction},
+	{Methods: post, Path: "/account/*", Pass: plugins.BypassIP, Reason: whyAction},
 
 	// signed in: signing out, which the web app and an app each ask in a way of their own
-	{Methods: post, Path: "/internal-api/logout", Pass: plugins.Bypass, Reason: whySignOut},
-	{Methods: post, Path: "/logout", Pass: plugins.Bypass, Reason: whySignOut},
+	{Methods: post, Path: "/internal-api/logout", Pass: plugins.BypassIP, Reason: whySignOut},
+	{Methods: post, Path: "/logout", Pass: plugins.BypassIP, Reason: whySignOut},
 
 	// signed in: the live connection
-	{Methods: readOrPost, Path: live, Pass: plugins.Bypass, Reason: whyLive},
+	{Methods: readOrPost, Path: live, Pass: plugins.BypassIP, Reason: whyLive},
 
 	// optional, closed by --strict: signing in with OpenID
 	{Methods: read, Path: "/auth/openid", Pass: plugins.Open, Optional: true, Reason: whyOpenID},

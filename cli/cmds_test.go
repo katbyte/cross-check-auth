@@ -86,6 +86,7 @@ func TestPathsListsEveryPathWithItsReason(t *testing.T) {
 		}
 
 		bypass, rest, found := strings.Cut(printed, "Paths that carry no key by their nature.")
+		playing, address, _ := strings.Cut(bypass, "Paths an app asks for with no key while it is in use.")
 		open, optional, also := strings.Cut(rest, "Paths a setup can do without.")
 		if !found || !also {
 			t.Fatalf("the lists are not all there:\n%s", printed)
@@ -94,8 +95,10 @@ func TestPathsListsEveryPathWithItsReason(t *testing.T) {
 		for _, p := range kind.Rules() {
 			part := open
 			switch {
-			case p.Pass == plugins.Bypass:
-				part = bypass
+			case p.Pass == plugins.BypassPlaying:
+				part = playing
+			case p.Pass == plugins.BypassIP:
+				part = address
 			case p.Optional:
 				part = optional
 			}

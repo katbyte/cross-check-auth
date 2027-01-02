@@ -359,6 +359,22 @@ func TestAnAppInUseIsPassedWithoutItsKey(t *testing.T) {
 		t.Fatalf("with the key: %d", got.status)
 	}
 
+	// a player is passed only what its address asked to play with a key: signed in, and before that, it is still refused
+	if as(t).play != "" {
+		for _, b := range append([][4]string{{http.MethodGet, as(t).unplayed}}, as(t).bypass...) {
+			if got := ask(t, proxy, b[0], with(b[1], "asked=unplayed"), said(b)...); got.status != http.StatusUnauthorized {
+				t.Errorf("%s %s with no key, signed in and before asking to play it: %d, want 401", b[0], b[1], got.status)
+			}
+		}
+
+		// the server's answer is not the point: the gate goes by a key it accepts asking
+		ask(t, proxy, http.MethodPost, as(t).play, as(t).withKey(key)...)
+
+		if got := ask(t, proxy, http.MethodGet, with(as(t).unplayed, "asked=other")); got.status != http.StatusUnauthorized {
+			t.Errorf("GET %s with no key, a film nobody asked to play: %d, want 401", as(t).unplayed, got.status)
+		}
+	}
+
 	for _, b := range as(t).bypass {
 		ask(t, proxy, b[0], with(b[1], "asked=known"), said(b)...)
 	}

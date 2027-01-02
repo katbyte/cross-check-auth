@@ -88,8 +88,9 @@ what is passed then.`,
 	return root
 }
 
-// listed is a kind's paths as the paths command prints them: those an app in use asks for bare, those that need no key, then those --strict
-// closes, each under its rule's name and reason. A list with nothing in it is left out. Strict, the last list is what --open kept.
+// listed is a kind's paths as the paths command prints them: those a player asks for bare, those an app in use asks for bare, those that need no
+// key, then those --strict closes, each under its rule's name and reason. A list with nothing in it is left out. Strict, the last list is what
+// --open kept.
 func listed(kind plugins.Plugin, strict bool) string {
 	var out strings.Builder
 
@@ -108,7 +109,8 @@ func listed(kind plugins.Plugin, strict bool) string {
 		title string
 		holds func(plugins.Rule) bool
 	}{
-		{"Paths an app asks for with no key while it is in use. cross-check-auth passes these without one only from an address a key was accepted from a little while before:", func(p plugins.Rule) bool { return p.Pass == plugins.Bypass }},
+		{"Paths a player asks for with no key. cross-check-auth passes these without one only from an address a key was accepted from a little while before, and only for an item that address asked to play with its key:", func(p plugins.Rule) bool { return p.Pass == plugins.BypassPlaying }},
+		{"Paths an app asks for with no key while it is in use. cross-check-auth passes these without one only from an address a key was accepted from a little while before:", func(p plugins.Rule) bool { return p.Pass == plugins.BypassIP }},
 		{"Paths that carry no key by their nature. cross-check-auth passes these without one:", func(p plugins.Rule) bool { return p.Pass == plugins.Open && !p.Optional }},
 		{optional, func(p plugins.Rule) bool { return p.Pass == plugins.Open && p.Optional }},
 	} {

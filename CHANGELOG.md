@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0 (2027-01-01)
+
+- **A player gets only the film its address asked to play.** Emby's stream pieces and subtitles no longer pass for every item.
+- **The log says which kind of bypass.** `listed=bypass` is now `bypass-ip` or `bypass-playing`.
+
 ## 0.3.2 (2027-01-01)
 
 - **A TV's player gets its subtitles.** A whole subtitle file is passed with no key from a signed-in address; rule `subtitles`.

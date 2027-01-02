@@ -43,6 +43,8 @@ type Plugin interface {
 	Ask(ctx context.Context, keys Keys) (Answer, error)
 	// Rule is the rule a request comes under, if it comes under one.
 	Rule(r *Request) (Rule, bool)
+	// Playing is the item a request plays: the one it asks the server to play, or the one a BypassPlaying path belongs to. "" is neither.
+	Playing(r *Request) string
 	// Rules is every rule, for the paths command and the docs.
 	Rules() []Rule
 }
