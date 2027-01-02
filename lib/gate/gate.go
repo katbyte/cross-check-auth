@@ -36,7 +36,8 @@ const (
 const DefaultRememberName = 90 * time.Minute
 
 // DefaultBypass is how long after a key was accepted from an address that address may ask a bypass path without one. It is long enough for a film
-// left paused: a paused app sends nothing, and on waking some ask for pictures before they next send their key.
+// left paused: a paused app sends nothing, and on waking some ask for pictures before they next send their key. It was ten minutes, which refused
+// a viewer back from an hour's pause; the apps seen doing this are listed with Emby's rules.
 const DefaultBypass = 90 * time.Minute
 
 // DefaultGrace is how long after starting with nothing remembered a bypass path is passed without a key from any address.

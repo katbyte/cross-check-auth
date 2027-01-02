@@ -28,10 +28,12 @@ const junk = "0123456789abcdef0123456789abcdef"
 // The paths the tests ask about: one Emby answers without a key, one of the ordinary API, and two that need no key.
 const (
 	subtitle = "/Videos/6/mediasource_6/Subtitles/2/Stream.srt"
-	items    = "/emby/Items"
-	signIn   = "/emby/Users/AuthenticateByName"
-	webApp   = "/web/index.html"
-	segment  = "/emby/videos/6/hls1/main/900.ts"
+	// the same subtitle from a point in the film on, which Emby also answers without a key and no player has been seen to ask for without one
+	subtitleFrom = "/Videos/6/mediasource_6/Subtitles/2/0/Stream.srt"
+	items        = "/emby/Items"
+	signIn       = "/emby/Users/AuthenticateByName"
+	webApp       = "/web/index.html"
+	segment      = "/emby/videos/6/hls1/main/900.ts"
 )
 
 // The addresses requests come from.
@@ -454,6 +456,15 @@ func TestAnAppInUseIsPassedWithoutItsKey(t *testing.T) {
 	want(t, "the same with a made-up key", s.ask(home, "GET", segment+"?api_key="+junk), http.StatusUnauthorized, "", gate.FromMemory)
 	want(t, "the same with her key", s.ask(stranger, "GET", segment+"?api_key="+alice), http.StatusOK, "alice", gate.FromKey)
 	want(t, "an ordinary path, from alice's address", s.ask(home, "GET", items), http.StatusUnauthorized, "", gate.FromMemory)
+
+	// a whole subtitle file is one of them, since some players ask for it bare. Emby sends it to anyone, so a stranger is still refused it,
+	// and so is its other address, which no player has been seen to ask for bare
+	want(t, "a subtitle file, from alice's address", s.ask(home, "GET", subtitle), http.StatusOK, "alice", gate.FromMemory)
+	if !strings.Contains(s.last(), "msg=bypassed") || !strings.Contains(s.last(), "rule=subtitles") {
+		t.Errorf("the subtitle file is not logged as a bypass under its rule: %s", s.last())
+	}
+	want(t, "a subtitle file, from an address nobody signed in from", s.ask("192.0.2.44", "GET", subtitle), http.StatusUnauthorized, "", "")
+	want(t, "a subtitle file from a point on, from alice's address", s.ask(home, "GET", subtitleFrom), http.StatusUnauthorized, "", gate.FromMemory)
 
 	// nine minutes of nothing but bypasses do not move the ten along
 	s.clock.pass(9 * time.Minute)

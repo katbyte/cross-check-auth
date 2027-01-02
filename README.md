@@ -61,7 +61,7 @@ Or build it from source with `go install github.com/katbyte/cross-check-auth@lat
 3. Read what it logs. Watching, it passes everything and says what it would have refused:
 
    ```text
-   level=warning msg="would refuse" asked=false client=203.0.113.9 key=nowhere method=GET path=/Videos/6/mediasource_6/Subtitles/2/Stream.srt why="no key"
+   level=warning msg="would refuse" asked=false client=203.0.113.9 key=nowhere listed=bypass method=GET path=/Videos/6/mediasource_6/Subtitles/2/Stream.srt rule=subtitles why="no key"
    ```
 
 4. Take `--watch` off to enforce.

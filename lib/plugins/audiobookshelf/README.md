@@ -29,7 +29,7 @@ Audiobookshelf reads these under `/audiobookshelf` or without it, and with a dou
 
 Each group of paths from here down is a rule, and its name is what `--open` and `--close` take.
 
-An app asks for these with no key while it is in use. They are passed without one only from an address a key was accepted from in the last ten minutes (`--bypass-for`), and logged as `bypassed`. From anywhere else they need a key.
+An app asks for these with no key while it is in use. They are passed without one only from an address a key was accepted from in the last 90 minutes (`--bypass-for`), and logged as `bypassed`. From anywhere else they need a key.
 
 **An app's player asks for the book it is playing with no key.** Rule `player`.
 

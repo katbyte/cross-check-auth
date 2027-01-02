@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2 (2027-01-01)
+
+- **A TV's player gets its subtitles.** A whole subtitle file is passed with no key from a signed-in address; rule `subtitles`.
+
 ## 0.3.1 (2027-01-01)
 
 - **An app left paused is not refused its pictures when it wakes.** `--bypass-for` and `--remember-name` now default to 90 minutes.

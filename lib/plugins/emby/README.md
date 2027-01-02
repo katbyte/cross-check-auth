@@ -17,17 +17,23 @@ Emby reads a path in any case, with or without `/emby` or `/mediabrowser` in fro
 
 ## Already public
 
-The subtitle paths above, and pictures handed out by an item's id, are discussed on [Emby's forum](https://emby.media/community/topic/128420-unauthenticated-access-to-images-by-itemid/). Sent every request, cross-check-auth asks for a key on all of them.
+The subtitle paths above, and pictures handed out by an item's id, are discussed on [Emby's forum](https://emby.media/community/topic/128420-unauthenticated-access-to-images-by-itemid/). Sent every request, cross-check-auth asks for a key on all of them, apart from the ones below that an app in use asks for bare, and those only from a signed-in address.
 
 ## Paths passed from a signed-in address
 
 Each group of paths from here down is a rule, and its name is what `--open` and `--close` take.
 
-An app asks for these with no key while it is in use. They are passed without one only from an address a key was accepted from in the last ten minutes (`--bypass-for`), and logged as `bypassed`. From anywhere else they need a key.
+An app asks for these with no key while it is in use. They are passed without one only from an address a key was accepted from in the last 90 minutes (`--bypass-for`), and logged as `bypassed`. From anywhere else they need a key.
 
 **An app's player asks for each piece of the stream it is playing with no key.** Rule `player`.
 
 - `/Videos/{Id}/hls1/{PlaylistId}/{SegmentId}.{SegmentContainer}` (GET, HEAD)
+
+**An app's player asks for the subtitles of what it is playing with no key.** Rule `subtitles`.
+
+- `/Videos/{Id}/{MediaSourceId}/Subtitles/{Index}/Stream.{Format}` (GET, HEAD)
+
+This is one of the paths Emby sends to anyone. A stranger is still refused it; `--close subtitles` refuses it from everyone without a key, and a player that asks bare then shows no subtitles.
 
 **An app asks for a picture with no key.** Rule `pictures`.
 

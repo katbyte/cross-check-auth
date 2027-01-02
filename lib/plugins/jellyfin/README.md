@@ -29,7 +29,7 @@ Jellyfin reads a path in any case, and with `.`, `..` and percent-encoding in it
 
 Each group of paths from here down is a rule, and its name is what `--open` and `--close` take.
 
-An app asks for these with no key while it is in use. They are passed without one only from an address a key was accepted from in the last ten minutes (`--bypass-for`), and logged as `bypassed`. From anywhere else they need a key.
+An app asks for these with no key while it is in use. They are passed without one only from an address a key was accepted from in the last 90 minutes (`--bypass-for`), and logged as `bypassed`. From anywhere else they need a key.
 
 **A plug-in's settings page, which the web app may ask for with no key.** Rule `plugin-page`.
 

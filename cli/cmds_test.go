@@ -286,7 +286,8 @@ func TestServeAnswersAProxy(t *testing.T) {
 	alice := s.Viewer("alice", "alices-phone")
 	at, printed := serving(t, s)
 
-	const subtitle = "/Videos/6/mediasource_6/Subtitles/2/Stream.srt"
+	// a subtitle from a point in the film on: Emby answers it without a key, and it is on no list
+	const subtitle = "/Videos/6/mediasource_6/Subtitles/2/0/Stream.srt"
 
 	if got := asked(t, at, "GET", subtitle); got.status != http.StatusUnauthorized {
 		t.Errorf("no key: %d, want 401", got.status)

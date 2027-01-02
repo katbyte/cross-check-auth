@@ -20,6 +20,7 @@ var (
 	whyBefore     = plugins.Reason{Name: "before-sign-in", Why: "An app asks this before sign-in, to find the server and draw its sign-in screen."}
 	whySignIn     = plugins.Reason{Name: "sign-in", Why: "Signing in: the caller has no key yet."}
 	whyPlayer     = plugins.Reason{Name: "player", Why: "An app's player asks for each piece of the stream it is playing with no key."}
+	whySubtitles  = plugins.Reason{Name: "subtitles", Why: "An app's player asks for the subtitles of what it is playing with no key."}
 	whyPictures   = plugins.Reason{Name: "pictures", Why: "An app asks for a picture with no key."}
 	whyPlugInPage = plugins.Reason{Name: "plugin-page", Why: "The web app asks for a plug-in's settings page with no key."}
 	whyForgot     = plugins.Reason{Name: "forgot-password", Why: "Asking for a forgotten password: the caller has no key yet."}
@@ -34,6 +35,15 @@ var plugInPages = []string{"/web/ConfigurationPage", "/web/ConfigurationPages"}
 // rules is every path of Emby's the gate passes with no key: open ones from anywhere, and a bypass only from an address a key was just accepted
 // from. Everything else needs a key. A bypass is listed only once a real app has been seen to ask for it with no key. The optional ones are
 // left out when --strict is set.
+//
+// The apps seen asking for a bypass with no key, on a server in use in December 2026 and January 2027:
+//   - player: the web app in a browser, Emby for Android, and the players of a Samsung TV and a Roku
+//   - subtitles: a Samsung TV's player. Emby for Android sends no key in the address either; its headers were not seen
+//   - pictures: the web app in a browser, Emby for Android on phones and TVs, and a Roku
+//
+// Emby answers all of these without a key, so no app learns it left one off. While playing, an app sends its key with other requests, which is
+// what keeps its address signed in. Paused, it sends nothing, and a Roku asks for pictures before its key when it wakes. That is why --bypass-for
+// defaults to 90 minutes and not the ten it was, which refused a viewer back from an hour's pause.
 var rules = []plugins.Rule{
 	// before sign-in: the web app's own files. Plug-in pages share the folder and are not among them
 	{Methods: read, Path: "/", Pass: plugins.Open, Reason: whyWebApp},
@@ -54,6 +64,10 @@ var rules = []plugins.Rule{
 
 	// playing: the pieces of the stream, which a player fetches with no key
 	{Methods: read, Path: "/Videos/{Id}/hls1/{PlaylistId}/{SegmentId}.{SegmentContainer}", Pass: plugins.Bypass, Reason: whyPlayer},
+
+	// playing: a whole subtitle file, which some players fetch with no key. Emby sends it to anyone, so it is a bypass and never open. Only the
+	// address a player has been seen to ask is listed: the others Emby answers the same way still need a key
+	{Methods: read, Path: "/Videos/{Id}/{MediaSourceId}/Subtitles/{Index}/Stream.{Format}", Pass: plugins.Bypass, Reason: whySubtitles},
 
 	// browsing and playing: pictures, which an app fetches with no key, an item's main one and numbered ones such as chapters and backdrops
 	{Methods: read, Path: "/Items/{Id}/Images/{Type}", Pass: plugins.Bypass, Reason: whyPictures},
